@@ -6,6 +6,7 @@ import {
   ChapterDTO,
   CreateChapterRequest,
   DocumentDTO,
+  NoteDTO,
   StudentQuizDTO,
   QuizSubmissionRequest,
   StudentQuizResultDTO,
@@ -29,6 +30,14 @@ import {
   StudyPlanResponse,
   FlashcardGenerateRequest,
   FlashcardGenerateResponse,
+  CourseProgressionDTO,
+  UpdateQuestionRequest,
+  TeacherQuestionDTO,
+  TeacherQuizDTO,
+  TeacherProfileDTO,
+  StudentProfileDTO,
+  ForgotPasswordRequest,
+  ResetPasswordRequest,
 } from '../types/lms';
 
 // Subject APIs
@@ -47,6 +56,15 @@ export const createSubject = async (data: CreateSubjectRequest): Promise<Subject
   return res.data.data;
 };
 
+export const updateSubject = async (id: string, data: CreateSubjectRequest): Promise<SubjectDTO> => {
+  const res = await apiClient.put<ApiResponse<SubjectDTO>>(`/subjects/${id}`, data);
+  return res.data.data;
+};
+
+export const deleteSubject = async (id: string): Promise<void> => {
+  await apiClient.delete<ApiResponse<void>>(`/subjects/${id}`);
+};
+
 // Chapter APIs
 export const getChapters = async (subjectId: string): Promise<ChapterDTO[]> => {
   const res = await apiClient.get<ApiResponse<ChapterDTO[]>>(`/subjects/${subjectId}/chapters`);
@@ -61,6 +79,15 @@ export const getChapterById = async (id: string): Promise<ChapterDTO> => {
 export const createChapter = async (subjectId: string, data: CreateChapterRequest): Promise<ChapterDTO> => {
   const res = await apiClient.post<ApiResponse<ChapterDTO>>(`/subjects/${subjectId}/chapters`, data);
   return res.data.data;
+};
+
+export const updateChapter = async (id: string, data: CreateChapterRequest): Promise<ChapterDTO> => {
+  const res = await apiClient.put<ApiResponse<ChapterDTO>>(`/chapters/${id}`, data);
+  return res.data.data;
+};
+
+export const deleteChapter = async (id: string): Promise<void> => {
+  await apiClient.delete<ApiResponse<void>>(`/chapters/${id}`);
 };
 
 // Document APIs
@@ -106,8 +133,23 @@ export const getStudentProgress = async (): Promise<StudentProgressDTO> => {
   return res.data.data;
 };
 
-export const getStudentProfile = async (): Promise<any> => {
-  const res = await apiClient.get<ApiResponse<any>>('/student/profile');
+export const getStudentProfile = async (): Promise<StudentProfileDTO> => {
+  const res = await apiClient.get<ApiResponse<StudentProfileDTO>>('/student/profile');
+  return res.data.data;
+};
+
+export const updateStudentProfile = async (data: StudentProfileDTO): Promise<StudentProfileDTO> => {
+  const res = await apiClient.put<ApiResponse<StudentProfileDTO>>('/student/profile', data);
+  return res.data.data;
+};
+
+export const getTeacherProfile = async (): Promise<TeacherProfileDTO> => {
+  const res = await apiClient.get<ApiResponse<TeacherProfileDTO>>('/teacher/profile');
+  return res.data.data;
+};
+
+export const updateTeacherProfile = async (data: TeacherProfileDTO): Promise<TeacherProfileDTO> => {
+  const res = await apiClient.put<ApiResponse<TeacherProfileDTO>>('/teacher/profile', data);
   return res.data.data;
 };
 
@@ -116,6 +158,31 @@ export const uploadDocument = async (formData: FormData): Promise<DocumentDTO> =
   const res = await apiClient.post<ApiResponse<DocumentDTO>>('/teacher/upload-pdf', formData, {
     headers: { 'Content-Type': 'multipart/form-data' },
   });
+  return res.data.data;
+};
+
+export const uploadNote = async (formData: FormData): Promise<NoteDTO> => {
+  const res = await apiClient.post<ApiResponse<NoteDTO>>('/teacher/upload-note', formData, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+  });
+  return res.data.data;
+};
+
+export const getTeacherNotes = async (): Promise<NoteDTO[]> => {
+  const res = await apiClient.get<ApiResponse<NoteDTO[]>>('/teacher/notes');
+  return res.data.data || [];
+};
+
+export const getNotes = async (subjectId?: string, chapterId?: string): Promise<NoteDTO[]> => {
+  const params: Record<string, string> = {};
+  if (subjectId) params.subjectId = subjectId;
+  if (chapterId) params.chapterId = chapterId;
+  const res = await apiClient.get<ApiResponse<NoteDTO[]>>('/notes', { params });
+  return res.data.data || [];
+};
+
+export const getNoteById = async (id: string): Promise<NoteDTO> => {
+  const res = await apiClient.get<ApiResponse<NoteDTO>>(`/notes/${id}`);
   return res.data.data;
 };
 
@@ -135,8 +202,8 @@ export const getTeacherEnrolledStudents = async (subjectId: string): Promise<Stu
   return res.data.data || [];
 };
 
-export const getTeacherAvailableStudents = async (subjectId: string): Promise<StudentSummaryDTO[]> => {
-  const res = await apiClient.get<ApiResponse<StudentSummaryDTO[]>>(`/teacher/enrollment/subjects/${subjectId}/available-students`);
+export const getTeacherAvailableStudents = async (_subjectId?: string): Promise<StudentSummaryDTO[]> => {
+  const res = await apiClient.get<ApiResponse<StudentSummaryDTO[]>>('/teacher/enrollment/students');
   return res.data.data || [];
 };
 
@@ -155,6 +222,12 @@ export const getStudentEnrolledSubjects = async (): Promise<EnrolledSubjectDTO[]
   return res.data.data || [];
 };
 
+// Student Course Progression APIs
+export const getCourseProgression = async (subjectId: string): Promise<CourseProgressionDTO> => {
+  const res = await apiClient.get<ApiResponse<CourseProgressionDTO>>(`/student/courses/${subjectId}/progression`);
+  return res.data.data;
+};
+
 // Admin Subject Assignment APIs
 export const assignTeacherToSubject = async (subjectId: string, data: AssignTeacherRequest): Promise<TeacherSubjectDTO> => {
   const res = await apiClient.post<ApiResponse<TeacherSubjectDTO>>(`/admin/subjects/${subjectId}/teachers`, data);
@@ -165,8 +238,8 @@ export const removeTeacherFromSubject = async (subjectId: string, teacherId: str
   await apiClient.delete(`/admin/subjects/${subjectId}/teachers/${teacherId}`);
 };
 
-export const getSubjectTeachers = async (subjectId: string): Promise<TeacherSubjectDTO[]> => {
-  const res = await apiClient.get<ApiResponse<TeacherSubjectDTO[]>>(`/admin/subjects/${subjectId}/teachers`);
+export const getSubjectTeachers = async (subjectId: string): Promise<TeacherProfileDTO[]> => {
+  const res = await apiClient.get<ApiResponse<TeacherProfileDTO[]>>(`/admin/subjects/${subjectId}/teachers`);
   return res.data.data || [];
 };
 
@@ -176,9 +249,36 @@ export const generateAiQuiz = async (data: GenerateQuizRequest): Promise<Generat
   return res.data.data;
 };
 
-export const publishQuiz = async (quizId: string): Promise<any> => {
-  const res = await apiClient.post<ApiResponse<any>>(`/teacher/quizzes/${quizId}/publish`);
+export const getTeacherQuizById = async (quizId: string): Promise<TeacherQuizDTO> => {
+  const res = await apiClient.get<ApiResponse<TeacherQuizDTO>>(`/teacher/quizzes/${quizId}`);
   return res.data.data;
+};
+
+export const updateQuizQuestion = async (
+  quizId: string,
+  questionId: string,
+  data: UpdateQuestionRequest
+): Promise<TeacherQuestionDTO> => {
+  const res = await apiClient.put<ApiResponse<TeacherQuestionDTO>>(`/teacher/quizzes/${quizId}/questions/${questionId}`, data);
+  return res.data.data;
+};
+
+export const deleteQuizQuestion = async (quizId: string, questionId: string): Promise<void> => {
+  await apiClient.delete(`/teacher/quizzes/${quizId}/questions/${questionId}`);
+};
+
+export const publishQuiz = async (quizId: string): Promise<TeacherQuizDTO> => {
+  const res = await apiClient.post<ApiResponse<TeacherQuizDTO>>(`/teacher/quizzes/${quizId}/publish`);
+  return res.data.data;
+};
+
+// Authentication & Self-Service Password Recovery APIs (GAP-04)
+export const forgotPassword = async (data: ForgotPasswordRequest): Promise<void> => {
+  await apiClient.post<ApiResponse<void>>('/auth/forgot-password', data);
+};
+
+export const resetPassword = async (data: ResetPasswordRequest): Promise<void> => {
+  await apiClient.post<ApiResponse<void>>('/auth/reset-password', data);
 };
 
 // Week 12: AI Chat & Tutor APIs
@@ -347,4 +447,75 @@ export const updateAdminQuizStatus = async (id: string, status?: string, active?
   const res = await apiClient.patch<ApiResponse<import('../types/lms').AdminQuizDTO>>(`/admin/content/quizzes/${id}/status`, { status, active });
   return res.data.data;
 };
+
+// ==========================================
+// MILESTONE 16.4: REMEDIATION APIS
+// ==========================================
+
+// GAP-10: Single-question answer reveal practice mode
+export const revealAnswer = async (
+  quizId: string,
+  questionId: string,
+  selectedOption: string
+): Promise<import('../types/lms').RevealAnswerResponseDTO> => {
+  const res = await apiClient.post<ApiResponse<import('../types/lms').RevealAnswerResponseDTO>>(
+    `/quizzes/${quizId}/questions/${questionId}/reveal`,
+    { selectedOption }
+  );
+  return res.data.data;
+};
+
+// GAP-15: Student curriculum self-enrollment
+export const selfEnrollStudent = async (subjectId: string): Promise<import('../types/lms').EnrollmentDTO> => {
+  const res = await apiClient.post<ApiResponse<import('../types/lms').EnrollmentDTO>>(`/student/enrollment/subjects/${subjectId}`);
+  return res.data.data;
+};
+
+// EXT-03: Student Flashcard Persistence
+export const getSavedFlashcards = async (): Promise<import('../types/lms').StudentFlashcardDTO[]> => {
+  const res = await apiClient.get<ApiResponse<import('../types/lms').StudentFlashcardDTO[]>>('/student/flashcards');
+  return res.data.data;
+};
+
+export const saveFlashcard = async (
+  data: import('../types/lms').CreateFlashcardRequest
+): Promise<import('../types/lms').StudentFlashcardDTO> => {
+  const res = await apiClient.post<ApiResponse<import('../types/lms').StudentFlashcardDTO>>('/student/flashcards', data);
+  return res.data.data;
+};
+
+export const deleteFlashcard = async (id: string): Promise<void> => {
+  await apiClient.delete(`/student/flashcards/${id}`);
+};
+
+// EXT-04: Student Code Explanation History Persistence
+export const getCodeExplanations = async (): Promise<import('../types/lms').CodeExplanationRecordDTO[]> => {
+  const res = await apiClient.get<ApiResponse<import('../types/lms').CodeExplanationRecordDTO[]>>('/student/code-explanations');
+  return res.data.data;
+};
+
+export const saveCodeExplanation = async (
+  data: import('../types/lms').SaveCodeExplanationRequest
+): Promise<import('../types/lms').CodeExplanationRecordDTO> => {
+  const res = await apiClient.post<ApiResponse<import('../types/lms').CodeExplanationRecordDTO>>('/student/code-explanations', data);
+  return res.data.data;
+};
+
+// EXT-05: Student Study Plan Persistence
+export const getSavedStudyPlans = async (): Promise<import('../types/lms').StudentStudyPlanDTO[]> => {
+  const res = await apiClient.get<ApiResponse<import('../types/lms').StudentStudyPlanDTO[]>>('/student/study-plans');
+  return res.data.data;
+};
+
+export const saveStudyPlan = async (
+  data: import('../types/lms').SaveStudyPlanRequest
+): Promise<import('../types/lms').StudentStudyPlanDTO> => {
+  const res = await apiClient.post<ApiResponse<import('../types/lms').StudentStudyPlanDTO>>('/student/study-plans', data);
+  return res.data.data;
+};
+
+export const deleteStudyPlan = async (id: string): Promise<void> => {
+  await apiClient.delete(`/student/study-plans/${id}`);
+};
+
 

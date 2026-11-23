@@ -1,13 +1,15 @@
 import React, { useState } from 'react';
 import { useForm } from 'react-hook-form';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../hooks/useAuth';
 import { LoginRequest } from '../../types/auth';
-import { LogIn, Lock, Mail, AlertCircle, ArrowRight } from 'lucide-react';
+import { LogIn, Lock, Mail, AlertCircle, ArrowRight, Clock } from 'lucide-react';
 
 export const LoginPage: React.FC = () => {
   const { login } = useAuth();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const isSessionExpired = searchParams.get('sessionExpired') === 'true';
   const [serverError, setServerError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
 
@@ -54,6 +56,16 @@ export const LoginPage: React.FC = () => {
           <p className="text-xs text-slate-400 mt-1">Sign in to your LearnPulse AI LMS Account</p>
         </div>
 
+        {/* Session Expired Notice (EXT-08) */}
+        {isSessionExpired && !serverError && (
+          <div className="mb-6 p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-start gap-3">
+            <Clock className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
+            <p className="text-xs text-amber-300 font-medium leading-relaxed">
+              Your session has expired for security reasons. Please sign in again with your credentials.
+            </p>
+          </div>
+        )}
+
         {/* Server Error Alert */}
         {serverError && (
           <div className="mb-6 p-4 rounded-xl bg-rose-500/10 border border-rose-500/30 flex items-start gap-3">
@@ -91,9 +103,17 @@ export const LoginPage: React.FC = () => {
 
           {/* Password Field */}
           <div>
-            <label className="block text-xs font-semibold text-slate-300 mb-1.5 uppercase tracking-wider">
-              Password
-            </label>
+            <div className="flex items-center justify-between mb-1.5">
+              <label className="block text-xs font-semibold text-slate-300 uppercase tracking-wider">
+                Password
+              </label>
+              <Link
+                to="/forgot-password"
+                className="text-xs font-medium text-indigo-400 hover:text-indigo-300 transition-colors"
+              >
+                Forgot password?
+              </Link>
+            </div>
             <div className="relative">
               <Lock className="w-4 h-4 text-slate-500 absolute left-3.5 top-3.5" />
               <input

@@ -9,14 +9,14 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
+import java.util.UUID;
 
 @RestController
 @RequestMapping("/api/student/enrollment")
@@ -26,6 +26,18 @@ import java.util.List;
 public class StudentEnrollmentController {
 
     private final EnrollmentService enrollmentService;
+
+    @PostMapping("/subjects/{subjectId}")
+    @PreAuthorize("hasRole('STUDENT')")
+    @Operation(summary = "Self-Enroll in Subject", description = "Allows an authenticated student to self-enroll in an academic subject")
+    public ResponseEntity<ApiResponse<EnrollmentDTO>> selfEnroll(
+            @AuthenticationPrincipal User student,
+            @PathVariable UUID subjectId) {
+
+        EnrollmentDTO enrollment = enrollmentService.selfEnrollStudent(student, subjectId);
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(ApiResponse.success("Enrolled in subject successfully", enrollment));
+    }
 
     @GetMapping("/subjects")
     @PreAuthorize("hasRole('STUDENT')")

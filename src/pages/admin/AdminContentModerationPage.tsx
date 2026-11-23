@@ -26,11 +26,13 @@ export const AdminContentModerationPage: React.FC = () => {
   const [documents, setDocuments] = useState<AdminDocumentDTO[]>([]);
   const [docsLoading, setDocsLoading] = useState(true);
   const [docFilter, setDocFilter] = useState<string>('ALL');
+  const [selectedDocIds, setSelectedDocIds] = useState<Set<string>>(new Set());
 
   // Quizzes state
   const [quizzes, setQuizzes] = useState<AdminQuizDTO[]>([]);
   const [quizzesLoading, setQuizzesLoading] = useState(true);
   const [quizFilter, setQuizFilter] = useState<string>('ALL');
+  const [selectedQuizIds, setSelectedQuizIds] = useState<Set<string>>(new Set());
 
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
@@ -79,6 +81,78 @@ export const AdminContentModerationPage: React.FC = () => {
       fetchDocuments();
     } catch (err: any) {
       setError(err?.response?.data?.message || 'Failed to update document status');
+    } finally {
+      setActionPending(false);
+    }
+  };
+
+  // Batch Moderation Actions (EXT-06)
+  const handleToggleSelectDoc = (id: string) => {
+    setSelectedDocIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const handleSelectAllDocs = () => {
+    if (selectedDocIds.size === documents.length) {
+      setSelectedDocIds(new Set());
+    } else {
+      setSelectedDocIds(new Set(documents.map((d) => d.id)));
+    }
+  };
+
+  const handleBulkDocStatus = async (active: boolean) => {
+    if (selectedDocIds.size === 0) return;
+    try {
+      setActionPending(true);
+      setError(null);
+      await Promise.all(
+        Array.from(selectedDocIds).map((id) => updateAdminDocumentStatus(id, active))
+      );
+      setSuccessMsg(`Successfully updated status for ${selectedDocIds.size} documents to ${active ? 'ACTIVE' : 'INACTIVE'}.`);
+      setSelectedDocIds(new Set());
+      fetchDocuments();
+    } catch (err: any) {
+      setError(err?.response?.data?.message || 'Failed to update selected documents');
+    } finally {
+      setActionPending(false);
+    }
+  };
+
+  const handleToggleSelectQuiz = (id: string) => {
+    setSelectedQuizIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const handleSelectAllQuizzes = () => {
+    if (selectedQuizIds.size === quizzes.length) {
+      setSelectedQuizIds(new Set());
+    } else {
+      setSelectedQuizIds(new Set(quizzes.map((q) => q.id)));
+    }
+  };
+
+  const handleBulkQuizPublish = async (published: boolean) => {
+    if (selectedQuizIds.size === 0) return;
+    try {
+      setActionPending(true);
+      setError(null);
+      const status = published ? 'PUBLISHED' : 'DRAFT';
+      await Promise.all(
+        Array.from(selectedQuizIds).map((id) => updateAdminQuizStatus(id, status, published))
+      );
+      setSuccessMsg(`Successfully ${published ? 'published' : 'unpublished'} ${selectedQuizIds.size} quizzes.`);
+      setSelectedQuizIds(new Set());
+      fetchQuizzes();
+    } catch (err: any) {
+      setError(err?.response?.data?.message || 'Failed to update selected quizzes');
     } finally {
       setActionPending(false);
     }
@@ -167,7 +241,7 @@ export const AdminContentModerationPage: React.FC = () => {
       {/* Content Area */}
       {activeTab === 'DOCUMENTS' ? (
         <div className="space-y-4">
-          <div className="glass-panel p-4 rounded-2xl border border-slate-800 flex items-center justify-between">
+          <div className="glass-panel p-4 rounded-2xl border border-slate-800 flex flex-col md:flex-row gap-3 items-center justify-between">
             <div className="flex items-center gap-2">
               <Filter className="w-4 h-4 text-slate-400" />
               <span className="text-xs text-slate-400">Filter Documents:</span>
@@ -181,6 +255,37 @@ export const AdminContentModerationPage: React.FC = () => {
                 <option value="INACTIVE">Inactive / Deactivated</option>
               </select>
             </div>
+
+            {/* Batch Controls Toolbar (EXT-06) */}
+            {selectedDocIds.size > 0 && (
+              <div className="flex items-center gap-2 bg-indigo-600/10 border border-indigo-500/20 px-3 py-1.5 rounded-xl">
+                <span className="text-xs font-semibold text-indigo-300">
+                  {selectedDocIds.size} selected:
+                </span>
+                <button
+                  disabled={actionPending}
+                  onClick={() => handleBulkDocStatus(true)}
+                  className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold flex items-center gap-1 shadow-sm"
+                >
+                  <CheckCircle2 className="w-3 h-3" />
+                  <span>Activate All</span>
+                </button>
+                <button
+                  disabled={actionPending}
+                  onClick={() => handleBulkDocStatus(false)}
+                  className="px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-500 text-white text-[11px] font-semibold flex items-center gap-1 shadow-sm"
+                >
+                  <EyeOff className="w-3 h-3" />
+                  <span>Deactivate All</span>
+                </button>
+                <button
+                  onClick={() => setSelectedDocIds(new Set())}
+                  className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px]"
+                >
+                  Clear
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="glass-panel rounded-2xl border border-slate-800 overflow-hidden">
@@ -198,6 +303,14 @@ export const AdminContentModerationPage: React.FC = () => {
                 <table className="w-full text-left text-xs">
                   <thead className="bg-slate-900/60 border-b border-slate-800 text-slate-400 uppercase tracking-wider font-semibold">
                     <tr>
+                      <th className="py-3 px-3 w-8">
+                        <input
+                          type="checkbox"
+                          checked={documents.length > 0 && selectedDocIds.size === documents.length}
+                          onChange={handleSelectAllDocs}
+                          className="rounded border-slate-700 bg-slate-900 text-indigo-600 focus:ring-0 cursor-pointer"
+                        />
+                      </th>
                       <th className="py-3 px-4">File Name</th>
                       <th className="py-3 px-4">Subject</th>
                       <th className="py-3 px-4">Uploader Faculty</th>
@@ -209,6 +322,14 @@ export const AdminContentModerationPage: React.FC = () => {
                   <tbody className="divide-y divide-slate-800/60">
                     {documents.map((d) => (
                       <tr key={d.id} className="hover:bg-slate-900/40 transition-colors">
+                        <td className="py-3 px-3">
+                          <input
+                            type="checkbox"
+                            checked={selectedDocIds.has(d.id)}
+                            onChange={() => handleToggleSelectDoc(d.id)}
+                            className="rounded border-slate-700 bg-slate-900 text-indigo-600 focus:ring-0 cursor-pointer"
+                          />
+                        </td>
                         <td className="py-3 px-4 font-medium text-white flex items-center gap-2">
                           <FileText className="w-4 h-4 text-slate-400 shrink-0" />
                           <span className="truncate max-w-xs" title={d.originalFileName}>
@@ -255,7 +376,7 @@ export const AdminContentModerationPage: React.FC = () => {
         </div>
       ) : (
         <div className="space-y-4">
-          <div className="glass-panel p-4 rounded-2xl border border-slate-800 flex items-center justify-between">
+          <div className="glass-panel p-4 rounded-2xl border border-slate-800 flex flex-col md:flex-row gap-3 items-center justify-between">
             <div className="flex items-center gap-2">
               <Filter className="w-4 h-4 text-slate-400" />
               <span className="text-xs text-slate-400">Filter Quizzes:</span>
@@ -269,6 +390,37 @@ export const AdminContentModerationPage: React.FC = () => {
                 <option value="DRAFT">Drafts Only</option>
               </select>
             </div>
+
+            {/* Batch Quiz Controls (EXT-06) */}
+            {selectedQuizIds.size > 0 && (
+              <div className="flex items-center gap-2 bg-indigo-600/10 border border-indigo-500/20 px-3 py-1.5 rounded-xl">
+                <span className="text-xs font-semibold text-indigo-300">
+                  {selectedQuizIds.size} selected:
+                </span>
+                <button
+                  disabled={actionPending}
+                  onClick={() => handleBulkQuizPublish(true)}
+                  className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold flex items-center gap-1 shadow-sm"
+                >
+                  <CheckCircle2 className="w-3 h-3" />
+                  <span>Publish All</span>
+                </button>
+                <button
+                  disabled={actionPending}
+                  onClick={() => handleBulkQuizPublish(false)}
+                  className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-[11px] font-semibold flex items-center gap-1 shadow-sm"
+                >
+                  <EyeOff className="w-3 h-3" />
+                  <span>Unpublish All</span>
+                </button>
+                <button
+                  onClick={() => setSelectedQuizIds(new Set())}
+                  className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px]"
+                >
+                  Clear
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="glass-panel rounded-2xl border border-slate-800 overflow-hidden">
@@ -286,6 +438,14 @@ export const AdminContentModerationPage: React.FC = () => {
                 <table className="w-full text-left text-xs">
                   <thead className="bg-slate-900/60 border-b border-slate-800 text-slate-400 uppercase tracking-wider font-semibold">
                     <tr>
+                      <th className="py-3 px-3 w-8">
+                        <input
+                          type="checkbox"
+                          checked={quizzes.length > 0 && selectedQuizIds.size === quizzes.length}
+                          onChange={handleSelectAllQuizzes}
+                          className="rounded border-slate-700 bg-slate-900 text-indigo-600 focus:ring-0 cursor-pointer"
+                        />
+                      </th>
                       <th className="py-3 px-4">Quiz Title</th>
                       <th className="py-3 px-4">Subject</th>
                       <th className="py-3 px-4">Creator</th>
@@ -297,6 +457,14 @@ export const AdminContentModerationPage: React.FC = () => {
                   <tbody className="divide-y divide-slate-800/60">
                     {quizzes.map((q) => (
                       <tr key={q.id} className="hover:bg-slate-900/40 transition-colors">
+                        <td className="py-3 px-3">
+                          <input
+                            type="checkbox"
+                            checked={selectedQuizIds.has(q.id)}
+                            onChange={() => handleToggleSelectQuiz(q.id)}
+                            className="rounded border-slate-700 bg-slate-900 text-indigo-600 focus:ring-0 cursor-pointer"
+                          />
+                        </td>
                         <td className="py-3 px-4 font-medium text-white flex items-center gap-2">
                           <FileQuestion className="w-4 h-4 text-slate-400 shrink-0" />
                           <span className="truncate max-w-xs" title={q.title}>

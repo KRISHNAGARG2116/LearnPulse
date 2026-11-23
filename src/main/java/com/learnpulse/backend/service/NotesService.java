@@ -8,6 +8,8 @@ import com.learnpulse.backend.entity.Notes;
 import com.learnpulse.backend.entity.Subject;
 import com.learnpulse.backend.entity.UploadedDocument;
 import com.learnpulse.backend.entity.User;
+import com.learnpulse.backend.entity.Role;
+import com.learnpulse.backend.exception.ApiException;
 import com.learnpulse.backend.exception.ResourceNotFoundException;
 import com.learnpulse.backend.repository.ChapterRepository;
 import com.learnpulse.backend.repository.NotesRepository;
@@ -15,6 +17,7 @@ import com.learnpulse.backend.repository.SubjectRepository;
 import com.learnpulse.backend.repository.UploadedDocumentRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
@@ -33,6 +36,7 @@ public class NotesService {
     private final UploadedDocumentRepository documentRepository;
     private final SubjectRepository subjectRepository;
     private final ChapterRepository chapterRepository;
+    private final EnrollmentService enrollmentService;
 
     @Transactional
     public NoteDTO createNote(User teacher, CreateNoteRequest request, MultipartFile file) {
@@ -74,6 +78,35 @@ public class NotesService {
         return notesRepository.findByTeacherId(teacher.getId()).stream()
                 .map(this::mapToDTO)
                 .collect(Collectors.toList());
+    }
+
+    @Transactional(readOnly = true)
+    public List<NoteDTO> getNotes(User requester, UUID subjectId, UUID chapterId) {
+        if (requester != null && requester.getRole() == Role.STUDENT) {
+            if (subjectId != null && !enrollmentService.isStudentActivelyEnrolled(requester.getId(), subjectId)) {
+                throw new ApiException("Access Denied: Student is not actively enrolled in this subject", HttpStatus.FORBIDDEN);
+            }
+            if (chapterId != null) {
+                Chapter ch = chapterRepository.findById(chapterId)
+                        .orElseThrow(() -> new ResourceNotFoundException("Chapter not found with ID: " + chapterId));
+                if (!enrollmentService.isStudentActivelyEnrolled(requester.getId(), ch.getSubject().getId())) {
+                    throw new ApiException("Access Denied: Student is not actively enrolled in this chapter's subject", HttpStatus.FORBIDDEN);
+                }
+            }
+        }
+
+        List<Notes> notes;
+        if (chapterId != null) {
+            notes = notesRepository.findByChapterId(chapterId);
+        } else if (subjectId != null) {
+            notes = notesRepository.findBySubjectId(subjectId);
+        } else if (requester != null && requester.getRole() == Role.TEACHER) {
+            notes = notesRepository.findByTeacherId(requester.getId());
+        } else {
+            notes = notesRepository.findAll();
+        }
+
+        return notes.stream().map(this::mapToDTO).collect(Collectors.toList());
     }
 
     @Transactional(readOnly = true)

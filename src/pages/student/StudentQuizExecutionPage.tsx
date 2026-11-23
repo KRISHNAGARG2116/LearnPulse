@@ -35,7 +35,7 @@ export const StudentQuizExecutionPage: React.FC = () => {
         const data = await getQuizById(quizId);
         setQuiz(data);
       } catch (err: any) {
-        setError(err.message || 'Failed to load quiz details.');
+        setError(err.response?.data?.message || err.message || 'Failed to load quiz details.');
       } finally {
         setLoading(false);
       }

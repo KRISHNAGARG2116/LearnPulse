@@ -1,6 +1,20 @@
 import React, { useState, useEffect } from 'react';
-import { getTeacherSubjects, getDocuments, generateAiQuiz, publishQuiz } from '../../api/lmsApi';
-import { TeacherSubjectDTO, DocumentDTO, GeneratedQuizResponse } from '../../types/lms';
+import { useSearchParams } from 'react-router-dom';
+import {
+  getTeacherSubjects,
+  getDocuments,
+  generateAiQuiz,
+  publishQuiz,
+  updateQuizQuestion,
+  deleteQuizQuestion,
+  getTeacherQuizById
+} from '../../api/lmsApi';
+import {
+  TeacherSubjectDTO,
+  DocumentDTO,
+  GeneratedQuizResponse,
+  UpdateQuestionRequest
+} from '../../types/lms';
 import {
   Sparkles,
   BookOpen,
@@ -12,10 +26,14 @@ import {
   Send,
   Edit3,
   Check,
-  X
+  X,
+  Trash2
 } from 'lucide-react';
 
 export const TeacherQuestionsPage: React.FC = () => {
+  const [searchParams] = useSearchParams();
+  const quizIdParam = searchParams.get('quizId');
+
   const [subjects, setSubjects] = useState<TeacherSubjectDTO[]>([]);
   const [selectedSubjectId, setSelectedSubjectId] = useState<string>('');
   const [documents, setDocuments] = useState<DocumentDTO[]>([]);
@@ -46,6 +64,44 @@ export const TeacherQuestionsPage: React.FC = () => {
   const [editedOptionD, setEditedOptionD] = useState<string>('');
   const [editedCorrectAnswer, setEditedCorrectAnswer] = useState<string>('A');
   const [editedExplanation, setEditedExplanation] = useState<string>('');
+
+  // Persistence and Delete State
+  const [savingEdit, setSavingEdit] = useState<boolean>(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [editSuccess, setEditSuccess] = useState<string | null>(null);
+  const [editError, setEditError] = useState<string | null>(null);
+
+  // Load existing quiz if query param present
+  useEffect(() => {
+    if (!quizIdParam) return;
+    const fetchExistingQuiz = async () => {
+      try {
+        setError(null);
+        const quizData = await getTeacherQuizById(quizIdParam);
+        setSuccessResponse({
+          quizId: quizData.id,
+          title: quizData.title,
+          description: quizData.description,
+          subjectId: quizData.subjectId || '',
+          subjectName: quizData.subjectName || '',
+          chapterId: quizData.chapterId || '',
+          chapterTitle: quizData.chapterTitle || '',
+          documentId: '',
+          documentFileName: '',
+          status: quizData.status,
+          isPublished: quizData.isPublished,
+          passingScorePercentage: quizData.passingScorePercentage,
+          totalMarks: quizData.totalMarks,
+          questionsCount: quizData.questions.length,
+          questions: quizData.questions,
+          createdAt: quizData.createdAt,
+        });
+      } catch (err: any) {
+        setError(err.response?.data?.message || 'Failed to load specified quiz.');
+      }
+    };
+    fetchExistingQuiz();
+  }, [quizIdParam]);
 
   // Fetch teacher's assigned subjects on mount
   useEffect(() => {
@@ -163,28 +219,98 @@ export const TeacherQuestionsPage: React.FC = () => {
     setEditedOptionD(q.optionD);
     setEditedCorrectAnswer(q.correctAnswer);
     setEditedExplanation(q.explanation || '');
+    setEditError(null);
+    setEditSuccess(null);
   };
 
-  const saveEditQuestion = () => {
+  const saveEditQuestion = async () => {
     if (editingIndex === null || !successResponse) return;
+    const currentQ = successResponse.questions[editingIndex];
+    if (!currentQ.id) {
+      setEditError('Cannot update question: Question ID is missing.');
+      return;
+    }
 
-    const updatedQuestions = [...successResponse.questions];
-    updatedQuestions[editingIndex] = {
-      ...updatedQuestions[editingIndex],
-      questionText: editedQuestionText.trim(),
-      optionA: editedOptionA.trim(),
-      optionB: editedOptionB.trim(),
-      optionC: editedOptionC.trim(),
-      optionD: editedOptionD.trim(),
-      correctAnswer: editedCorrectAnswer,
-      explanation: editedExplanation.trim() || undefined,
-    };
+    setSavingEdit(true);
+    setEditError(null);
+    setEditSuccess(null);
 
-    setSuccessResponse({
-      ...successResponse,
-      questions: updatedQuestions,
-    });
-    setEditingIndex(null);
+    try {
+      const payload: UpdateQuestionRequest = {
+        questionText: editedQuestionText.trim(),
+        optionA: editedOptionA.trim(),
+        optionB: editedOptionB.trim(),
+        optionC: editedOptionC.trim(),
+        optionD: editedOptionD.trim(),
+        correctAnswer: editedCorrectAnswer,
+        explanation: editedExplanation.trim() || undefined,
+        marks: currentQ.marks || 1,
+      };
+
+      const updatedDto = await updateQuizQuestion(successResponse.quizId, currentQ.id, payload);
+
+      const updatedQuestions = [...successResponse.questions];
+      updatedQuestions[editingIndex] = {
+        ...updatedQuestions[editingIndex],
+        ...updatedDto,
+      };
+
+      setSuccessResponse({
+        ...successResponse,
+        questions: updatedQuestions,
+      });
+      setEditingIndex(null);
+      setEditSuccess('Question updated and persisted successfully.');
+    } catch (err: any) {
+      console.error('Failed to update quiz question:', err);
+      setEditError(
+        err.response?.data?.message ||
+        err.message ||
+        'Failed to persist question edits to database.'
+      );
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
+  const handleDeleteQuestion = async (questionId: string) => {
+    if (!successResponse) return;
+    if (successResponse.questions.length <= 1) {
+      setEditError('A quiz must contain at least one question.');
+      return;
+    }
+
+    if (!window.confirm('Are you sure you want to delete this question?')) {
+      return;
+    }
+
+    setDeletingId(questionId);
+    setEditError(null);
+    setEditSuccess(null);
+
+    try {
+      await deleteQuizQuestion(successResponse.quizId, questionId);
+      const remainingQuestions = successResponse.questions.filter((q) => q.id !== questionId);
+      const newTotalMarks = remainingQuestions.reduce((sum, q) => sum + (q.marks || 1), 0);
+
+      setSuccessResponse({
+        ...successResponse,
+        questions: remainingQuestions,
+        questionsCount: remainingQuestions.length,
+        totalMarks: newTotalMarks,
+      });
+      setEditSuccess('Question deleted successfully.');
+      if (editingIndex !== null) setEditingIndex(null);
+    } catch (err: any) {
+      console.error('Failed to delete question:', err);
+      setEditError(
+        err.response?.data?.message ||
+        err.message ||
+        'Failed to delete question from database.'
+      );
+    } finally {
+      setDeletingId(null);
+    }
   };
 
   return (
@@ -444,6 +570,31 @@ export const TeacherQuestionsPage: React.FC = () => {
                   </div>
                 </div>
 
+                {/* Edit Success/Error Alerts */}
+                {editSuccess && (
+                  <div className="p-3 rounded-xl bg-emerald-950/40 border border-emerald-800/40 text-xs text-emerald-300 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                      <span>{editSuccess}</span>
+                    </div>
+                    <button onClick={() => setEditSuccess(null)} className="text-emerald-400 hover:text-emerald-200">
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+
+                {editError && (
+                  <div className="p-3 rounded-xl bg-rose-950/40 border border-rose-800/40 text-xs text-rose-300 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+                      <span>{editError}</span>
+                    </div>
+                    <button onClick={() => setEditError(null)} className="text-rose-400 hover:text-rose-200">
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+
                 {/* Questions List */}
                 <div className="space-y-3">
                   {successResponse.questions.map((q, idx) => {
@@ -451,7 +602,7 @@ export const TeacherQuestionsPage: React.FC = () => {
 
                     return (
                       <div
-                        key={idx}
+                        key={q.id || idx}
                         className="p-4 rounded-xl bg-slate-900/80 border border-slate-800 space-y-3"
                       >
                         <div className="flex items-start justify-between gap-2">
@@ -463,25 +614,57 @@ export const TeacherQuestionsPage: React.FC = () => {
                               AI_GENERATED
                             </span>
                             {!isEditing ? (
-                              <button
-                                onClick={() => startEditQuestion(idx)}
-                                className="p-1 text-slate-400 hover:text-indigo-400 transition"
-                                title="Edit Question"
-                              >
-                                <Edit3 className="w-3.5 h-3.5" />
-                              </button>
+                              <div className="flex items-center gap-1">
+                                <button
+                                  onClick={() => startEditQuestion(idx)}
+                                  disabled={successResponse.isPublished}
+                                  className="p-1 text-slate-400 hover:text-indigo-400 transition disabled:opacity-30 disabled:cursor-not-allowed"
+                                  title={successResponse.isPublished ? 'Cannot edit published quiz' : 'Edit Question'}
+                                >
+                                  <Edit3 className="w-3.5 h-3.5" />
+                                </button>
+                                {q.id && (
+                                  <button
+                                    onClick={() => handleDeleteQuestion(q.id!)}
+                                    disabled={
+                                      deletingId === q.id ||
+                                      successResponse.isPublished ||
+                                      successResponse.questions.length <= 1
+                                    }
+                                    className="p-1 text-slate-400 hover:text-rose-400 transition disabled:opacity-30 disabled:cursor-not-allowed"
+                                    title={
+                                      successResponse.isPublished
+                                        ? 'Cannot delete question from published quiz'
+                                        : successResponse.questions.length <= 1
+                                        ? 'Quiz must have at least one question'
+                                        : 'Delete Question'
+                                    }
+                                  >
+                                    {deletingId === q.id ? (
+                                      <Loader2 className="w-3.5 h-3.5 animate-spin text-rose-400" />
+                                    ) : (
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    )}
+                                  </button>
+                                )}
+                              </div>
                             ) : (
                               <div className="flex items-center gap-1">
                                 <button
                                   onClick={saveEditQuestion}
-                                  className="p-1 text-emerald-400 hover:text-emerald-300"
-                                  title="Save Changes"
+                                  disabled={savingEdit}
+                                  className="p-1 text-emerald-400 hover:text-emerald-300 disabled:opacity-40"
+                                  title="Save Changes to Database"
                                 >
-                                  <Check className="w-4 h-4" />
+                                  {savingEdit ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
                                 </button>
                                 <button
-                                  onClick={() => setEditingIndex(null)}
-                                  className="p-1 text-slate-400 hover:text-rose-400"
+                                  onClick={() => {
+                                    setEditingIndex(null);
+                                    setEditError(null);
+                                  }}
+                                  disabled={savingEdit}
+                                  className="p-1 text-slate-400 hover:text-rose-400 disabled:opacity-40"
                                   title="Cancel"
                                 >
                                   <X className="w-4 h-4" />

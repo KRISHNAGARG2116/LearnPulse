@@ -1,6 +1,12 @@
 import React, { useState, useEffect } from 'react';
-import { generateStudyPlan, getStudentEnrolledSubjects } from '../../api/lmsApi';
-import { StudyPlanResponse, EnrolledSubjectDTO } from '../../types/lms';
+import {
+  generateStudyPlan,
+  getStudentEnrolledSubjects,
+  getSavedStudyPlans,
+  saveStudyPlan,
+  deleteStudyPlan
+} from '../../api/lmsApi';
+import { StudyPlanResponse, EnrolledSubjectDTO, StudentStudyPlanDTO } from '../../types/lms';
 import {
   Calendar,
   Clock,
@@ -13,7 +19,9 @@ import {
   ListTodo,
   Printer,
   Plus,
-  X
+  X,
+  History,
+  Trash2
 } from 'lucide-react';
 
 export const StudentStudyPlannerPage: React.FC = () => {
@@ -32,9 +40,50 @@ export const StudentStudyPlannerPage: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [planResult, setPlanResult] = useState<StudyPlanResponse | null>(null);
 
-  // Fetch student enrolled subjects on mount
+  // PostgreSQL Persistence State (EXT-05)
+  const [savedPlans, setSavedPlans] = useState<StudentStudyPlanDTO[]>([]);
+  const [loadingPlans, setLoadingPlans] = useState<boolean>(false);
+
+  const fetchSavedPlans = async () => {
+    setLoadingPlans(true);
+    try {
+      const data = await getSavedStudyPlans();
+      setSavedPlans(data || []);
+    } catch (e) {
+      console.warn('Failed to load study plans from database:', e);
+    } finally {
+      setLoadingPlans(false);
+    }
+  };
+
+  const handleLoadSavedPlan = (plan: StudentStudyPlanDTO) => {
+    try {
+      const parsed: StudyPlanResponse = JSON.parse(plan.planJson);
+      setPlanResult(parsed);
+      if (plan.examDate) setExamDate(plan.examDate);
+      if (plan.dailyHours) setHoursPerDay(plan.dailyHours);
+      if (plan.subjects) {
+        setSelectedSubjects(plan.subjects.split(',').map((s) => s.trim()));
+      }
+      setError(null);
+    } catch {
+      setError('Failed to parse saved plan content.');
+    }
+  };
+
+  const handleDeleteSavedPlan = async (id: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    try {
+      await deleteStudyPlan(id);
+      setSavedPlans((prev) => prev.filter((p) => p.id !== id));
+    } catch (err) {
+      console.warn('Failed to delete study plan:', err);
+    }
+  };
+
+  // Fetch student enrolled subjects & saved plans on mount
   useEffect(() => {
-    const fetchEnrolled = async () => {
+    const fetchInitial = async () => {
       try {
         const subs = await getStudentEnrolledSubjects();
         setEnrolledSubjects(subs || []);
@@ -47,8 +96,9 @@ export const StudentStudyPlannerPage: React.FC = () => {
         console.warn('Failed to load enrolled subjects for planner:', e);
         setSelectedSubjects(['Data Structures', 'Operating Systems']);
       }
+      fetchSavedPlans();
     };
-    fetchEnrolled();
+    fetchInitial();
   }, []);
 
   const toggleSubject = (subName: string) => {
@@ -98,6 +148,19 @@ export const StudentStudyPlannerPage: React.FC = () => {
       });
 
       setPlanResult(response);
+
+      // Persist to PostgreSQL database (EXT-05)
+      saveStudyPlan({
+        title: `Exam Revision (${examDate})`,
+        examDate,
+        dailyHours: hoursPerDay,
+        subjects: selectedSubjects.join(', '),
+        planJson: JSON.stringify(response),
+      })
+        .then((saved) => {
+          setSavedPlans((prev) => [saved, ...prev]);
+        })
+        .catch((e) => console.warn('Could not persist study plan:', e));
     } catch (err: any) {
       console.error('Study plan generation error:', err);
       setError(
@@ -387,6 +450,64 @@ export const StudentStudyPlannerPage: React.FC = () => {
           )}
         </div>
       )}
+
+      {/* Saved Study Plans Archive Section (EXT-05) */}
+      <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-6 space-y-4">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <History className="w-4 h-4 text-emerald-400" />
+            <h3 className="text-sm font-bold text-white">Saved Study Plans Archive</h3>
+            <span className="text-xs px-2 py-0.5 rounded-full bg-slate-800 text-slate-400 font-mono">
+              {savedPlans.length} plans
+            </span>
+          </div>
+        </div>
+
+        {loadingPlans ? (
+          <div className="p-4 flex items-center gap-2 text-xs text-slate-400">
+            <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-400" />
+            <span>Loading saved study plans...</span>
+          </div>
+        ) : savedPlans.length === 0 ? (
+          <p className="text-xs text-slate-500 italic py-2">
+            No study plans saved yet. Generated revision plans will automatically persist here in PostgreSQL.
+          </p>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 max-h-80 overflow-y-auto">
+            {savedPlans.map((sp) => (
+              <div
+                key={sp.id}
+                onClick={() => handleLoadSavedPlan(sp)}
+                className="p-4 rounded-xl bg-slate-950/80 border border-slate-800/80 hover:border-emerald-500/40 cursor-pointer space-y-2 transition-all group"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-white group-hover:text-emerald-300">
+                    {sp.title || 'Revision Plan'}
+                  </span>
+                  <button
+                    onClick={(e) => handleDeleteSavedPlan(sp.id, e)}
+                    className="p-1 rounded-lg text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 transition-colors opacity-0 group-hover:opacity-100"
+                    title="Delete saved plan"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <div className="flex items-center gap-3 text-[11px] text-slate-400">
+                  <span className="flex items-center gap-1">
+                    <Calendar className="w-3 h-3 text-emerald-400" /> Exam: {sp.examDate}
+                  </span>
+                  <span className="flex items-center gap-1">
+                    <Clock className="w-3 h-3 text-indigo-400" /> {sp.dailyHours} hrs/day
+                  </span>
+                </div>
+                {sp.subjects && (
+                  <p className="text-[10px] text-slate-500 line-clamp-1">Subjects: {sp.subjects}</p>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   );
 };

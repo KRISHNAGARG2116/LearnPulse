@@ -255,8 +255,37 @@ public class EnrollmentService {
     }
 
     // ==========================================
-    // 3. STUDENT ENROLLED SUBJECTS ACCESS
+    // 3. STUDENT ENROLLED SUBJECTS ACCESS & SELF-ENROLLMENT
     // ==========================================
+
+    @Transactional
+    public EnrollmentDTO selfEnrollStudent(User student, UUID subjectId) {
+        Subject subject = subjectRepository.findById(subjectId)
+                .orElseThrow(() -> new ResourceNotFoundException("Subject not found with ID: " + subjectId));
+
+        Optional<StudentEnrollment> existingOpt = studentEnrollmentRepository.findByStudentIdAndSubjectId(student.getId(), subjectId);
+        if (existingOpt.isPresent()) {
+            StudentEnrollment existing = existingOpt.get();
+            if (existing.getStatus() == EnrollmentStatus.ACTIVE) {
+                throw new ApiException("You are already enrolled in subject '" + subject.getName() + "'", HttpStatus.CONFLICT);
+            } else {
+                existing.setStatus(EnrollmentStatus.ACTIVE);
+                StudentEnrollment reactivated = studentEnrollmentRepository.save(existing);
+                log.info("Student '{}' self-enrolled (reactivated) in subject '{}'", student.getEmail(), subject.getName());
+                return mapToEnrollmentDTO(reactivated);
+            }
+        }
+
+        StudentEnrollment enrollment = StudentEnrollment.builder()
+                .student(student)
+                .subject(subject)
+                .status(EnrollmentStatus.ACTIVE)
+                .build();
+
+        StudentEnrollment saved = studentEnrollmentRepository.save(enrollment);
+        log.info("Student '{}' self-enrolled in subject '{}'", student.getEmail(), subject.getName());
+        return mapToEnrollmentDTO(saved);
+    }
 
     @Transactional(readOnly = true)
     public List<EnrolledSubjectDTO> getEnrolledSubjectsForStudent(User student) {

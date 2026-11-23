@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { MaterialUploadForm } from '../../components/teacher/MaterialUploadForm';
 import { ManualQuizBuilder } from '../../components/teacher/ManualQuizBuilder';
-import { getDocuments, getQuizzes } from '../../api/lmsApi';
-import { DocumentDTO, StudentQuizDTO } from '../../types/lms';
+import { CurriculumManager } from '../../components/academic/CurriculumManager';
+import { getDocuments, getQuizzes, getTeacherNotes } from '../../api/lmsApi';
+import { DocumentDTO, StudentQuizDTO, NoteDTO } from '../../types/lms';
 import {
   Sparkles,
   Upload,
@@ -11,24 +12,28 @@ import {
   HelpCircle,
   Layers,
   Loader2,
+  BookOpen,
 } from 'lucide-react';
 
 export const TeacherDashboardPage: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<'upload' | 'quiz' | 'content'>('upload');
+  const [activeTab, setActiveTab] = useState<'upload' | 'quiz' | 'content' | 'curriculum'>('upload');
 
   const [documents, setDocuments] = useState<DocumentDTO[]>([]);
   const [quizzes, setQuizzes] = useState<StudentQuizDTO[]>([]);
+  const [notes, setNotes] = useState<NoteDTO[]>([]);
   const [loading, setLoading] = useState<boolean>(false);
 
   const fetchContent = async () => {
     setLoading(true);
     try {
-      const [docData, quizData] = await Promise.all([
+      const [docData, quizData, noteData] = await Promise.all([
         getDocuments().catch(() => []),
         getQuizzes().catch(() => []),
+        getTeacherNotes().catch(() => []),
       ]);
       setDocuments(docData);
       setQuizzes(quizData);
+      setNotes(noteData);
     } finally {
       setLoading(false);
     }
@@ -86,6 +91,18 @@ export const TeacherDashboardPage: React.FC = () => {
         </button>
 
         <button
+          onClick={() => setActiveTab('curriculum')}
+          className={`px-4 py-2.5 rounded-xl text-xs font-bold inline-flex items-center gap-2 transition-all ${
+            activeTab === 'curriculum'
+              ? 'bg-indigo-600 text-white shadow-lg shadow-indigo-500/25'
+              : 'bg-slate-900 text-slate-400 hover:text-white border border-slate-800'
+          }`}
+        >
+          <BookOpen className="w-4 h-4" />
+          <span>Curriculum & Chapters</span>
+        </button>
+
+        <button
           onClick={() => setActiveTab('content')}
           className={`px-4 py-2.5 rounded-xl text-xs font-bold inline-flex items-center gap-2 transition-all ${
             activeTab === 'content'
@@ -94,7 +111,7 @@ export const TeacherDashboardPage: React.FC = () => {
           }`}
         >
           <Layers className="w-4 h-4" />
-          <span>Content Overview ({documents.length + quizzes.length})</span>
+          <span>Content Overview ({documents.length + quizzes.length + notes.length})</span>
         </button>
       </div>
 
@@ -116,6 +133,12 @@ export const TeacherDashboardPage: React.FC = () => {
             <span>Manual Quiz Builder</span>
           </h2>
           <ManualQuizBuilder onSuccess={fetchContent} />
+        </div>
+      )}
+
+      {activeTab === 'curriculum' && (
+        <div className="glass-panel rounded-2xl p-6 md:p-8 border border-slate-800 space-y-4">
+          <CurriculumManager allowSubjectCreation={true} />
         </div>
       )}
 
@@ -206,6 +229,60 @@ export const TeacherDashboardPage: React.FC = () => {
                           <span className="px-2.5 py-0.5 rounded-full bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 text-xs font-bold">
                             {q.status || 'PUBLISHED'}
                           </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          {/* Created Lecture Notes List */}
+          <div className="glass-panel rounded-2xl p-6 border border-slate-800 space-y-4">
+            <h2 className="text-base font-bold text-white flex items-center gap-2">
+              <BookOpen className="w-5 h-5 text-indigo-400" />
+              <span>Published Lecture Notes ({notes.length})</span>
+            </h2>
+
+            {loading ? (
+              <div className="py-8 text-center text-slate-400 text-xs">
+                <Loader2 className="w-6 h-6 animate-spin mx-auto text-indigo-400 mb-2" />
+                Loading lecture notes...
+              </div>
+            ) : notes.length === 0 ? (
+              <div className="p-6 text-center text-slate-500 text-xs">
+                No lecture notes authored yet. Use the Upload Study Material tab to publish notes.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-sm">
+                  <thead className="text-xs text-slate-400 uppercase bg-slate-900/80 border-b border-slate-800">
+                    <tr>
+                      <th className="py-3 px-4">Note Title</th>
+                      <th className="py-3 px-4">Subject</th>
+                      <th className="py-3 px-4">Chapter</th>
+                      <th className="py-3 px-4">Attachment</th>
+                      <th className="py-3 px-4">Date</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/60">
+                    {notes.map((n) => (
+                      <tr key={n.id} className="hover:bg-slate-900/40">
+                        <td className="py-3 px-4 font-semibold text-white">{n.title}</td>
+                        <td className="py-3 px-4 text-xs text-slate-400">{n.subjectName || 'General'}</td>
+                        <td className="py-3 px-4 text-xs text-slate-400">{n.chapterTitle || 'General'}</td>
+                        <td className="py-3 px-4 text-xs text-slate-300">
+                          {n.documentFileName ? (
+                            <span className="text-indigo-400 font-mono text-[11px]">
+                              {n.documentFileName}
+                            </span>
+                          ) : (
+                            <span className="text-slate-500 italic">None</span>
+                          )}
+                        </td>
+                        <td className="py-3 px-4 text-xs text-slate-400">
+                          {n.createdAt ? new Date(n.createdAt).toLocaleDateString() : 'Recent'}
                         </td>
                       </tr>
                     ))}

@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import {
   getAdminUsers,
   getAdminUserDetail,
+  updateAdminUserProfile,
   updateAdminUserRole,
   deactivateAdminUser,
   reactivateAdminUser,
@@ -18,6 +19,7 @@ import {
   UserCheck,
   Eye,
   Edit,
+  UserCog,
   Loader2,
   AlertCircle,
   CheckCircle2,
@@ -46,6 +48,13 @@ export const AdminUsersPage: React.FC = () => {
 
   const [roleModalUser, setRoleModalUser] = useState<AdminUserDTO | null>(null);
   const [newRole, setNewRole] = useState<RoleType>('STUDENT');
+
+  // Edit User Profile State (GAP-11)
+  const [editProfileUser, setEditProfileUser] = useState<AdminUserDTO | null>(null);
+  const [editFirstName, setEditFirstName] = useState('');
+  const [editLastName, setEditLastName] = useState('');
+  const [editDepartment, setEditDepartment] = useState('');
+  const [editEnrollmentNumber, setEditEnrollmentNumber] = useState('');
 
   const [confirmDeactivateUser, setConfirmDeactivateUser] = useState<AdminUserDTO | null>(null);
   const [confirmResetUser, setConfirmResetUser] = useState<AdminUserDTO | null>(null);
@@ -101,6 +110,37 @@ export const AdminUsersPage: React.FC = () => {
       fetchUsers();
     } catch (err: any) {
       setError(err?.response?.data?.message || 'Failed to update user role');
+    } finally {
+      setActionPending(false);
+    }
+  };
+
+  const handleOpenEditProfile = (user: AdminUserDTO) => {
+    setEditProfileUser(user);
+    setEditFirstName(user.firstName || '');
+    setEditLastName(user.lastName || '');
+    setEditDepartment(user.department || '');
+    setEditEnrollmentNumber(user.enrollmentNumber || '');
+    setError(null);
+  };
+
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editProfileUser) return;
+    try {
+      setActionPending(true);
+      setError(null);
+      await updateAdminUserProfile(editProfileUser.id, {
+        firstName: editFirstName.trim(),
+        lastName: editLastName.trim(),
+        department: editDepartment.trim(),
+        enrollmentNumber: editEnrollmentNumber.trim(),
+      });
+      setSuccessMsg(`Successfully updated administrative profile for ${editProfileUser.email}`);
+      setEditProfileUser(null);
+      fetchUsers();
+    } catch (err: any) {
+      setError(err?.response?.data?.message || 'Failed to update user profile');
     } finally {
       setActionPending(false);
     }
@@ -330,6 +370,13 @@ export const AdminUsersPage: React.FC = () => {
                             <Edit className="w-3.5 h-3.5" />
                           </button>
                           <button
+                            onClick={() => handleOpenEditProfile(u)}
+                            className="p-1.5 rounded-lg bg-cyan-500/10 text-cyan-400 hover:text-cyan-200 hover:bg-cyan-500/20 border border-cyan-500/20 transition-colors"
+                            title="Edit User Profile (GAP-11)"
+                          >
+                            <UserCog className="w-3.5 h-3.5" />
+                          </button>
+                          <button
                             onClick={() => setConfirmResetUser(u)}
                             className="p-1.5 rounded-lg bg-amber-500/10 text-amber-400 hover:text-amber-200 hover:bg-amber-500/20 border border-amber-500/20 transition-colors"
                             title="Initiate Password Reset"
@@ -515,6 +562,98 @@ export const AdminUsersPage: React.FC = () => {
                 Confirm Role Change
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Edit User Profile Modal (GAP-11) */}
+      {editProfileUser && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+          <div className="glass-card max-w-md w-full p-6 rounded-2xl border border-cyan-500/30 bg-slate-900 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-bold text-white flex items-center gap-2">
+                <UserCog className="w-4 h-4 text-cyan-400" />
+                Edit User Administrative Profile
+              </h2>
+              <button
+                onClick={() => setEditProfileUser(null)}
+                className="text-slate-400 hover:text-white p-1 rounded-lg"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-xs text-slate-400">
+              Update institutional metadata for <strong className="text-white">{editProfileUser.email}</strong> ({editProfileUser.role}).
+            </p>
+
+            <form onSubmit={handleSaveProfile} className="space-y-3">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-[10px] font-semibold text-slate-400 uppercase">First Name</label>
+                  <input
+                    type="text"
+                    value={editFirstName}
+                    onChange={(e) => setEditFirstName(e.target.value)}
+                    placeholder="e.g. John"
+                    className="w-full mt-1 bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-cyan-500"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] font-semibold text-slate-400 uppercase">Last Name</label>
+                  <input
+                    type="text"
+                    value={editLastName}
+                    onChange={(e) => setEditLastName(e.target.value)}
+                    placeholder="e.g. Doe"
+                    className="w-full mt-1 bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-cyan-500"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="text-[10px] font-semibold text-slate-400 uppercase">Department / Faculty</label>
+                <input
+                  type="text"
+                  value={editDepartment}
+                  onChange={(e) => setEditDepartment(e.target.value)}
+                  placeholder="e.g. Computer Science & Engineering"
+                  className="w-full mt-1 bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-cyan-500"
+                />
+              </div>
+
+              {editProfileUser.role === 'STUDENT' && (
+                <div>
+                  <label className="text-[10px] font-semibold text-slate-400 uppercase">Enrollment Number</label>
+                  <input
+                    type="text"
+                    value={editEnrollmentNumber}
+                    onChange={(e) => setEditEnrollmentNumber(e.target.value)}
+                    placeholder="e.g. STU-2026-001"
+                    className="w-full mt-1 bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-cyan-500 font-mono"
+                  />
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2 pt-3 border-t border-slate-800/80">
+                <button
+                  type="button"
+                  disabled={actionPending}
+                  onClick={() => setEditProfileUser(null)}
+                  className="px-3 py-1.5 rounded-xl bg-slate-800 text-slate-300 hover:bg-slate-700 text-xs"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={actionPending}
+                  className="px-4 py-1.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white font-semibold text-xs flex items-center gap-1.5 shadow-lg shadow-cyan-600/30"
+                >
+                  {actionPending && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  Save Profile
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

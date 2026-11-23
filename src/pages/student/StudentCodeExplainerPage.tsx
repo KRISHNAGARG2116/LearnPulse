@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
-import { explainCode } from '../../api/lmsApi';
-import { CodeExplainerResponse } from '../../types/lms';
+import React, { useState, useEffect } from 'react';
+import { explainCode, getCodeExplanations, saveCodeExplanation } from '../../api/lmsApi';
+import { CodeExplainerResponse, CodeExplanationRecordDTO } from '../../types/lms';
 import {
   Code,
   Terminal,
@@ -13,7 +13,8 @@ import {
   ArrowRight,
   FileCode,
   Copy,
-  Check
+  Check,
+  History
 } from 'lucide-react';
 
 const SAMPLE_SNIPPETS: Record<string, { label: string; language: string; code: string }> = {
@@ -71,6 +72,39 @@ export const StudentCodeExplainerPage: React.FC = () => {
   const [explanation, setExplanation] = useState<CodeExplainerResponse | null>(null);
   const [copied, setCopied] = useState<boolean>(false);
 
+  // PostgreSQL Persistence State (EXT-04)
+  const [history, setHistory] = useState<CodeExplanationRecordDTO[]>([]);
+  const [loadingHistory, setLoadingHistory] = useState<boolean>(false);
+
+  const fetchHistory = async () => {
+    setLoadingHistory(true);
+    try {
+      const data = await getCodeExplanations();
+      setHistory(data || []);
+    } catch (e) {
+      console.warn('Failed to load code explanation history:', e);
+    } finally {
+      setLoadingHistory(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchHistory();
+  }, []);
+
+  const handleLoadFromHistory = (rec: CodeExplanationRecordDTO) => {
+    setCode(rec.codeSnippet);
+    if (rec.language) setLanguage(rec.language);
+    if (rec.explanationJson) {
+      try {
+        setExplanation(JSON.parse(rec.explanationJson));
+      } catch {
+        setExplanation(null);
+      }
+    }
+    setError(null);
+  };
+
   const loadSample = (key: string) => {
     const sample = SAMPLE_SNIPPETS[key];
     if (sample) {
@@ -108,6 +142,20 @@ export const StudentCodeExplainerPage: React.FC = () => {
       });
 
       setExplanation(response);
+
+      // Persist to PostgreSQL database (EXT-04)
+      saveCodeExplanation({
+        language: language || 'code',
+        codeSnippet: code.trim(),
+        summary: response.purpose || 'Code analysis',
+        timeComplexity: response.timeComplexity || 'O(N)',
+        spaceComplexity: response.spaceComplexity || 'O(1)',
+        explanationJson: JSON.stringify(response),
+      })
+        .then((saved) => {
+          setHistory((prev) => [saved, ...prev]);
+        })
+        .catch((err) => console.warn('Could not persist code explanation:', err));
     } catch (err: any) {
       console.error('Code explanation error:', err);
       setError(
@@ -361,6 +409,56 @@ export const StudentCodeExplainerPage: React.FC = () => {
           )}
         </div>
       )}
+
+      {/* Code Explanation History Section (EXT-04) */}
+      <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-6 space-y-4">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <History className="w-4 h-4 text-cyan-400" />
+            <h3 className="text-sm font-bold text-white">Saved Explanation History</h3>
+            <span className="text-xs px-2 py-0.5 rounded-full bg-slate-800 text-slate-400 font-mono">
+              {history.length} archived
+            </span>
+          </div>
+        </div>
+
+        {loadingHistory ? (
+          <div className="p-4 flex items-center gap-2 text-xs text-slate-400">
+            <Loader2 className="w-3.5 h-3.5 animate-spin text-cyan-400" />
+            <span>Loading explanation archive...</span>
+          </div>
+        ) : history.length === 0 ? (
+          <p className="text-xs text-slate-500 italic py-2">
+            No previous code explanations saved. Analyzed snippets will automatically persist here across sessions.
+          </p>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 max-h-80 overflow-y-auto">
+            {history.map((h) => (
+              <div
+                key={h.id}
+                onClick={() => handleLoadFromHistory(h)}
+                className="p-3.5 rounded-xl bg-slate-950/80 border border-slate-800/80 hover:border-cyan-500/40 cursor-pointer space-y-2 transition-all group"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-cyan-500/10 text-cyan-400 font-mono">
+                    {h.language || 'code'}
+                  </span>
+                  <span className="text-[10px] text-slate-500">
+                    {h.createdAt ? new Date(h.createdAt).toLocaleDateString() : 'Recent'}
+                  </span>
+                </div>
+                <p className="text-xs font-semibold text-slate-200 line-clamp-1 group-hover:text-cyan-300">
+                  {h.summary || 'Code analysis record'}
+                </p>
+                <div className="flex items-center gap-3 text-[10px] text-slate-400 font-mono">
+                  <span>Time: <strong className="text-slate-300">{h.timeComplexity || 'O(N)'}</strong></span>
+                  <span>Space: <strong className="text-slate-300">{h.spaceComplexity || 'O(1)'}</strong></span>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   );
 };

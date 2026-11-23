@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { getSubjects, getStudentEnrolledSubjects } from '../../api/lmsApi';
+import { getSubjects, getStudentEnrolledSubjects, selfEnrollStudent } from '../../api/lmsApi';
 import { SubjectDTO, EnrolledSubjectDTO } from '../../types/lms';
 import {
   BookOpen,
@@ -11,6 +11,8 @@ import {
   CheckCircle2,
   Lock,
   UserCheck,
+  UserPlus,
+  X
 } from 'lucide-react';
 
 export const StudentSubjectCatalogPage: React.FC = () => {
@@ -18,26 +20,46 @@ export const StudentSubjectCatalogPage: React.FC = () => {
   const [enrolledSubjects, setEnrolledSubjects] = useState<EnrolledSubjectDTO[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
+  const [enrollingId, setEnrollingId] = useState<string | null>(null);
+  const [enrollSuccessMsg, setEnrollSuccessMsg] = useState<string | null>(null);
+
+  const fetchCatalogAndEnrollments = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const [allSubjects, enrolled] = await Promise.all([
+        getSubjects().catch(() => []),
+        getStudentEnrolledSubjects().catch(() => []),
+      ]);
+      setSubjects(allSubjects);
+      setEnrolledSubjects(enrolled);
+    } catch (err: any) {
+      setError(err.message || 'Failed to load subject catalog.');
+    } finally {
+      setLoading(false);
+    }
+  };
 
   useEffect(() => {
-    const fetchCatalogAndEnrollments = async () => {
-      setLoading(true);
-      setError(null);
-      try {
-        const [allSubjects, enrolled] = await Promise.all([
-          getSubjects().catch(() => []),
-          getStudentEnrolledSubjects().catch(() => []),
-        ]);
-        setSubjects(allSubjects);
-        setEnrolledSubjects(enrolled);
-      } catch (err: any) {
-        setError(err.message || 'Failed to load subject catalog.');
-      } finally {
-        setLoading(false);
-      }
-    };
     fetchCatalogAndEnrollments();
   }, []);
+
+  const handleSelfEnroll = async (subject: SubjectDTO) => {
+    setEnrollingId(subject.id);
+    setError(null);
+    setEnrollSuccessMsg(null);
+    try {
+      await selfEnrollStudent(subject.id);
+      setEnrollSuccessMsg(`Successfully enrolled in "${subject.name}"! You now have full access to syllabus materials and quizzes.`);
+      // Refresh enrollments
+      const updated = await getStudentEnrolledSubjects().catch(() => []);
+      setEnrolledSubjects(updated);
+    } catch (err: any) {
+      setError(err.response?.data?.message || err.message || 'Failed to self-enroll in this course.');
+    } finally {
+      setEnrollingId(null);
+    }
+  };
 
   if (loading) {
     return (
@@ -73,9 +95,26 @@ export const StudentSubjectCatalogPage: React.FC = () => {
       </div>
 
       {error && (
-        <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/20 flex items-center gap-3 text-rose-400 text-sm">
-          <AlertCircle className="w-5 h-5 shrink-0" />
-          <span>{error}</span>
+        <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/20 flex items-center justify-between text-rose-400 text-sm">
+          <div className="flex items-center gap-3">
+            <AlertCircle className="w-5 h-5 shrink-0" />
+            <span>{error}</span>
+          </div>
+          <button onClick={() => setError(null)} className="text-rose-400 hover:text-white">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {enrollSuccessMsg && (
+        <div className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-between text-emerald-400 text-sm">
+          <div className="flex items-center gap-3">
+            <CheckCircle2 className="w-5 h-5 shrink-0" />
+            <span>{enrollSuccessMsg}</span>
+          </div>
+          <button onClick={() => setEnrollSuccessMsg(null)} className="text-emerald-400 hover:text-white">
+            <X className="w-4 h-4" />
+          </button>
         </div>
       )}
 
@@ -167,10 +206,28 @@ export const StudentSubjectCatalogPage: React.FC = () => {
                   )}
                 </div>
 
-                <div className="mt-6 pt-4 border-t border-slate-800/80">
-                  <p className="text-[11px] text-slate-400 italic">
-                    Enrollment required to access course content. Contact your instructor.
-                  </p>
+                <div className="mt-6 pt-4 border-t border-slate-800/80 flex items-center justify-between gap-3">
+                  <span className="text-[11px] text-slate-500 italic">
+                    Self-enrollment open
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleSelfEnroll(sub)}
+                    disabled={enrollingId === sub.id}
+                    className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors shadow-md shadow-indigo-600/20 disabled:opacity-50"
+                  >
+                    {enrollingId === sub.id ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <span>Enrolling...</span>
+                      </>
+                    ) : (
+                      <>
+                        <UserPlus className="w-3.5 h-3.5" />
+                        <span>Enroll in Course</span>
+                      </>
+                    )}
+                  </button>
                 </div>
               </div>
             );

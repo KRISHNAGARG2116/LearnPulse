@@ -67,14 +67,19 @@ export const TeacherStudentsPage: React.FC = () => {
     setLoadingStudents(true);
     setError(null);
     try {
-      const [enrolled, available] = await Promise.all([
+      const [enrolled, allStudents] = await Promise.all([
         getTeacherEnrolledStudents(subjectId),
         getTeacherAvailableStudents(subjectId),
       ]);
       setEnrolledStudents(enrolled);
+      // Filter out students who are currently actively enrolled in this subject
+      const activeEnrolledIds = new Set(
+        enrolled.filter((s) => s.status === 'ACTIVE' || !s.status).map((s) => s.userId)
+      );
+      const available = allStudents.filter((s) => !activeEnrolledIds.has(s.userId));
       setAvailableStudents(available);
     } catch (err: any) {
-      setError(err.message || 'Failed to load students for the selected subject.');
+      setError(err.response?.data?.message || err.message || 'Failed to load students for the selected subject.');
     } finally {
       setLoadingStudents(false);
     }
@@ -99,7 +104,7 @@ export const TeacherStudentsPage: React.FC = () => {
       setSelectedStudentToEnroll('');
       await fetchStudentsForSubject(selectedSubjectId);
     } catch (err: any) {
-      setError(err.message || 'Failed to enroll student.');
+      setError(err.response?.data?.message || err.message || 'Failed to enroll student.');
     } finally {
       setActionLoading(false);
     }
@@ -119,7 +124,7 @@ export const TeacherStudentsPage: React.FC = () => {
       setSuccessMessage(`${studentName} was unenrolled successfully.`);
       await fetchStudentsForSubject(selectedSubjectId);
     } catch (err: any) {
-      setError(err.message || 'Failed to unenroll student.');
+      setError(err.response?.data?.message || err.message || 'Failed to unenroll student.');
     } finally {
       setActionLoading(false);
     }

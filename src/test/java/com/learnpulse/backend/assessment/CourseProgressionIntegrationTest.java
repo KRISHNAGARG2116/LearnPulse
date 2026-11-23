@@ -38,6 +38,9 @@ public class CourseProgressionIntegrationTest {
     private ObjectMapper objectMapper;
 
     @Autowired
+    private UserProfileRepository userProfileRepository;
+
+    @Autowired
     private UserRepository userRepository;
 
     @Autowired
@@ -95,6 +98,7 @@ public class CourseProgressionIntegrationTest {
         teacherSubjectRepository.deleteAll();
         chapterRepository.deleteAll();
         subjectRepository.deleteAll();
+        userProfileRepository.deleteAll();
         userRepository.deleteAll();
 
         teacher = User.builder()

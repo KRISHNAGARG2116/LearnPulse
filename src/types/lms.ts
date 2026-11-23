@@ -45,6 +45,21 @@ export interface DocumentDTO {
   createdAt?: string;
 }
 
+export interface NoteDTO {
+  id: string;
+  title: string;
+  content?: string;
+  teacherId?: string;
+  teacherEmail?: string;
+  subjectId?: string;
+  subjectName?: string;
+  chapterId?: string;
+  chapterTitle?: string;
+  documentId?: string;
+  documentFileName?: string;
+  createdAt?: string;
+}
+
 export interface StudentQuestionDTO {
   id: string;
   questionText: string;
@@ -231,6 +246,79 @@ export interface GeneratedQuizResponse {
   questionsCount: number;
   questions: GeneratedQuizQuestionDto[];
   createdAt: string;
+}
+
+export interface UpdateQuestionRequest {
+  questionText: string;
+  optionA: string;
+  optionB: string;
+  optionC: string;
+  optionD: string;
+  correctAnswer: string;
+  explanation?: string;
+  marks?: number;
+}
+
+export interface TeacherQuestionDTO {
+  id: string;
+  questionText: string;
+  optionA: string;
+  optionB: string;
+  optionC: string;
+  optionD: string;
+  correctAnswer: string;
+  marks: number;
+  explanation?: string;
+  source?: string;
+}
+
+export interface TeacherQuizDTO {
+  id: string;
+  title: string;
+  description?: string;
+  subjectId?: string;
+  subjectName?: string;
+  chapterId?: string;
+  chapterTitle?: string;
+  totalMarks: number;
+  quizType: 'CHAPTER_QUIZ' | 'FINAL_COURSE_QUIZ';
+  status: 'DRAFT' | 'PUBLISHED' | 'ARCHIVED';
+  isPublished: boolean;
+  passingScorePercentage: number;
+  teacherPriorities?: string;
+  customInstructions?: string;
+  createdById?: string;
+  createdByEmail?: string;
+  questions: TeacherQuestionDTO[];
+  createdAt: string;
+}
+
+export interface StudentProfileDTO {
+  id?: string;
+  userId?: string;
+  email?: string;
+  firstName: string;
+  lastName: string;
+  enrollmentNumber?: string;
+  department?: string;
+}
+
+export interface TeacherProfileDTO {
+  id?: string;
+  userId: string;
+  email: string;
+  firstName: string;
+  lastName: string;
+  department?: string;
+}
+
+export interface ForgotPasswordRequest {
+  email: string;
+}
+
+export interface ResetPasswordRequest {
+  token: string;
+  newPassword: string;
 }
 
 // Week 12: AI Chat & Tutor Types
@@ -492,4 +580,70 @@ export interface AdminQuizDTO {
   creatorEmail: string;
   createdAt: string;
 }
+
+// Milestone 16.4: Answer Reveal Practice Mode DTO
+export interface RevealAnswerResponseDTO {
+  questionId: string;
+  selectedOption: string;
+  isCorrect: boolean;
+  correctAnswer: string;
+  explanation: string;
+}
+
+// Milestone 16.4: Student Flashcard Persistence Types (EXT-03)
+export interface StudentFlashcardDTO {
+  id: string;
+  deckTitle: string;
+  question: string;
+  answer: string;
+  createdAt: string;
+}
+
+export interface CreateFlashcardRequest {
+  deckTitle: string;
+  question: string;
+  answer: string;
+}
+
+// Milestone 16.4: Student Code Explanation History Types (EXT-04)
+export interface CodeExplanationRecordDTO {
+  id: string;
+  language?: string;
+  codeSnippet: string;
+  summary?: string;
+  timeComplexity?: string;
+  spaceComplexity?: string;
+  explanationJson?: string;
+  createdAt: string;
+}
+
+export interface SaveCodeExplanationRequest {
+  language?: string;
+  codeSnippet: string;
+  summary?: string;
+  timeComplexity?: string;
+  spaceComplexity?: string;
+  explanationJson?: string;
+}
+
+// Milestone 16.4: Student Study Plan Persistence Types (EXT-05)
+export interface StudentStudyPlanDTO {
+  id: string;
+  title?: string;
+  examDate?: string;
+  dailyHours?: number;
+  subjects?: string;
+  planJson: string;
+  createdAt: string;
+}
+
+export interface SaveStudyPlanRequest {
+  title?: string;
+  examDate?: string;
+  dailyHours?: number;
+  subjects?: string;
+  planJson: string;
+}
+
+export type { ChapterProgressionDTO, CourseProgressionDTO } from './auth';
 

@@ -1,4 +1,5 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
+import { Link } from 'react-router-dom';
 import {
   getPlatformSummary,
   getUserActivityTrends,
@@ -24,7 +25,8 @@ import {
   Clock,
   Sparkles,
   Activity,
-  Layers
+  Layers,
+  RotateCw
 } from 'lucide-react';
 
 import {
@@ -87,33 +89,33 @@ export const AdminDashboardPage: React.FC = () => {
     }
   };
 
-  useEffect(() => {
-    const fetchDashboardData = async () => {
-      try {
-        setLoading(true);
-        setError(null);
+  const fetchDashboardData = useCallback(async () => {
+    try {
+      setLoading(true);
+      setError(null);
 
-        const [summaryData, trendsData, coursesData, aiData] = await Promise.all([
-          getPlatformSummary(),
-          getUserActivityTrends(),
-          getCourseActivity(),
-          getAiUsageSummary()
-        ]);
+      const [summaryData, trendsData, coursesData, aiData] = await Promise.all([
+        getPlatformSummary(),
+        getUserActivityTrends(),
+        getCourseActivity(),
+        getAiUsageSummary()
+      ]);
 
-        setSummary(summaryData);
-        setTrends(trendsData);
-        setCourses(coursesData);
-        setAiUsage(aiData);
-        await fetchTelemetry(0);
-      } catch (err: any) {
-        setError(err?.response?.data?.message || 'Failed to load platform analytics');
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    fetchDashboardData();
+      setSummary(summaryData);
+      setTrends(trendsData);
+      setCourses(coursesData);
+      setAiUsage(aiData);
+      await fetchTelemetry(0);
+    } catch (err: any) {
+      setError(err?.response?.data?.message || 'Failed to load platform analytics. Backend may be initializing.');
+    } finally {
+      setLoading(false);
+    }
   }, []);
+
+  useEffect(() => {
+    fetchDashboardData();
+  }, [fetchDashboardData]);
 
   if (loading) {
     return (
@@ -126,10 +128,17 @@ export const AdminDashboardPage: React.FC = () => {
 
   if (error || !summary) {
     return (
-      <div className="p-8 rounded-2xl bg-red-500/10 border border-red-500/30 text-red-400 flex flex-col items-center text-center gap-2">
+      <div className="p-8 rounded-2xl bg-red-500/10 border border-red-500/30 text-red-400 flex flex-col items-center text-center gap-3 max-w-md mx-auto my-12">
         <AlertCircle className="w-8 h-8 shrink-0 text-red-400" />
         <h2 className="text-sm font-bold text-white">Analytics Unavailable</h2>
-        <p className="text-xs text-red-300">{error || 'Could not load platform metrics'}</p>
+        <p className="text-xs text-red-300 leading-relaxed">{error || 'Could not load platform metrics'}</p>
+        <button
+          onClick={fetchDashboardData}
+          className="mt-2 px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold flex items-center gap-2 transition-colors border border-slate-700 shadow-md"
+        >
+          <RotateCw className="w-3.5 h-3.5" />
+          <span>Retry Connection</span>
+        </button>
       </div>
     );
   }
@@ -295,14 +304,26 @@ export const AdminDashboardPage: React.FC = () => {
         </div>
 
         {/* Academic Content */}
-        <div className="glass-card p-5 rounded-2xl border border-slate-800 bg-slate-900/60 relative overflow-hidden">
+        <div className="glass-card p-5 rounded-2xl border border-slate-800 bg-slate-900/60 relative overflow-hidden group">
           <div className="flex items-center justify-between">
             <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Courses & Docs</span>
-            <div className="w-8 h-8 rounded-lg bg-blue-500/20 text-blue-400 border border-blue-500/30 flex items-center justify-center">
+            <Link
+              to="/admin/curriculum"
+              title="Manage Curriculum"
+              className="w-8 h-8 rounded-lg bg-blue-500/20 text-blue-400 border border-blue-500/30 flex items-center justify-center hover:bg-blue-500/30 transition-colors"
+            >
               <BookOpen className="w-4 h-4" />
-            </div>
+            </Link>
           </div>
-          <p className="text-2xl font-extrabold text-white mt-2">{summary.totalSubjects}</p>
+          <div className="flex items-baseline justify-between mt-2">
+            <p className="text-2xl font-extrabold text-white">{summary.totalSubjects}</p>
+            <Link
+              to="/admin/curriculum"
+              className="text-[11px] font-semibold text-indigo-400 hover:text-indigo-300 transition-colors"
+            >
+              Manage &rarr;
+            </Link>
+          </div>
           <div className="flex items-center gap-2 mt-1 text-[11px] text-slate-400">
             <span>{summary.totalChapters} chapters</span>
             <span>•</span>

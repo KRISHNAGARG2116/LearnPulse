@@ -1,6 +1,12 @@
 import React, { useState, useEffect } from 'react';
-import { generateFlashcards, getStudentEnrolledSubjects } from '../../api/lmsApi';
-import { FlashcardItem, EnrolledSubjectDTO } from '../../types/lms';
+import {
+  generateFlashcards,
+  getStudentEnrolledSubjects,
+  getSavedFlashcards,
+  saveFlashcard,
+  deleteFlashcard
+} from '../../api/lmsApi';
+import { FlashcardItem, EnrolledSubjectDTO, StudentFlashcardDTO } from '../../types/lms';
 import {
   Layers,
   RotateCw,
@@ -12,7 +18,10 @@ import {
   Loader2,
   RefreshCw,
   Trophy,
-  AlertCircle
+  AlertCircle,
+  Bookmark,
+  Trash2,
+  BookMarked
 } from 'lucide-react';
 
 // Curriculum topic seed content used to dynamically invoke POST /api/ai/flashcards on demand
@@ -73,17 +82,60 @@ export const StudentFlashcardsPage: React.FC = () => {
   const [generating, setGenerating] = useState<boolean>(false);
   const [generatorError, setGeneratorError] = useState<string | null>(null);
 
-  // Fetch enrolled subjects on mount
+  // PostgreSQL Persistence State (EXT-03)
+  const [savedCards, setSavedCards] = useState<StudentFlashcardDTO[]>([]);
+  const [savingCardId, setSavingCardId] = useState<string | null>(null);
+  const [saveSuccessMsg, setSaveSuccessMsg] = useState<string | null>(null);
+
+  const fetchSavedCards = async () => {
+    try {
+      const data = await getSavedFlashcards();
+      setSavedCards(data || []);
+    } catch (err) {
+      console.warn('Failed to fetch persisted flashcards from database:', err);
+    }
+  };
+
+  const handleSaveCurrentCard = async (card: FlashcardItem) => {
+    setSavingCardId(card.id);
+    setSaveSuccessMsg(null);
+    try {
+      await saveFlashcard({
+        deckTitle,
+        question: card.question,
+        answer: card.answer,
+      });
+      setSaveSuccessMsg('Card persisted to your permanent database collection!');
+      fetchSavedCards();
+      setTimeout(() => setSaveSuccessMsg(null), 3000);
+    } catch (err: any) {
+      console.error('Failed to save flashcard:', err);
+    } finally {
+      setSavingCardId(null);
+    }
+  };
+
+  const handleDeleteCard = async (id: string) => {
+    try {
+      await deleteFlashcard(id);
+      setSavedCards((prev) => prev.filter((c) => c.id !== id));
+    } catch (err) {
+      console.error('Failed to delete flashcard:', err);
+    }
+  };
+
+  // Fetch enrolled subjects and saved cards on mount
   useEffect(() => {
-    const fetchEnrolled = async () => {
+    const fetchInitialData = async () => {
       try {
         const subs = await getStudentEnrolledSubjects();
         setEnrolledSubjects(subs || []);
       } catch (err) {
         console.warn('Could not fetch enrolled subjects for flashcards:', err);
       }
+      fetchSavedCards();
     };
-    fetchEnrolled();
+    fetchInitialData();
   }, []);
 
   // Fetch or load dynamic flashcards from backend for the selected topic
@@ -493,9 +545,28 @@ export const StudentFlashcardsPage: React.FC = () => {
                 >
                   {isFlipped ? 'Concept / Answer' : 'Question / Term'}
                 </span>
-                <span className="text-[11px] text-slate-400 flex items-center gap-1">
-                  <RotateCw className="w-3 h-3" /> Flip card (Space)
-                </span>
+                <div className="flex items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleSaveCurrentCard(currentCard);
+                    }}
+                    disabled={savingCardId === currentCard.id}
+                    className="p-1.5 rounded-lg bg-slate-800/80 hover:bg-indigo-600 text-slate-300 hover:text-white border border-slate-700/60 text-[11px] font-semibold flex items-center gap-1.5 transition-colors"
+                    title="Persist this card to PostgreSQL library (EXT-03)"
+                  >
+                    {savingCardId === currentCard.id ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Bookmark className="w-3.5 h-3.5" />
+                    )}
+                    <span>Save to Library</span>
+                  </button>
+                  <span className="text-[11px] text-slate-400 flex items-center gap-1">
+                    <RotateCw className="w-3 h-3" /> Flip card (Space)
+                  </span>
+                </div>
               </div>
 
               {/* Card Main Body */}
@@ -617,6 +688,52 @@ export const StudentFlashcardsPage: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Saved Flashcards Permanent Library Section (EXT-03) */}
+      <div className="glass-panel rounded-2xl p-6 border border-slate-800 space-y-4">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <BookMarked className="w-5 h-5 text-indigo-400" />
+            <h3 className="text-sm font-bold text-white">Permanent Flashcard Archive</h3>
+            <span className="text-xs px-2 py-0.5 rounded-full bg-slate-800 text-slate-400 font-mono">
+              {savedCards.length} saved
+            </span>
+          </div>
+          {saveSuccessMsg && (
+            <span className="text-xs text-emerald-400 font-medium">{saveSuccessMsg}</span>
+          )}
+        </div>
+
+        {savedCards.length === 0 ? (
+          <p className="text-xs text-slate-500 italic py-2">
+            No cards saved to your database library yet. Click "Save to Library" on any card to persist it across sessions.
+          </p>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-h-96 overflow-y-auto">
+            {savedCards.map((sc) => (
+              <div
+                key={sc.id}
+                className="p-4 rounded-xl bg-slate-900/60 border border-slate-800/80 hover:border-slate-700 space-y-2 relative group transition-all"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-bold text-indigo-400 uppercase tracking-wider font-mono">
+                    {sc.deckTitle}
+                  </span>
+                  <button
+                    onClick={() => handleDeleteCard(sc.id)}
+                    className="p-1 rounded-lg text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 transition-colors opacity-0 group-hover:opacity-100"
+                    title="Delete saved card"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <p className="text-xs font-semibold text-white">{sc.question}</p>
+                <p className="text-xs text-slate-400 leading-relaxed pt-1 border-t border-slate-800/50">{sc.answer}</p>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   );
 };

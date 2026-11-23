@@ -6,6 +6,8 @@ import { MainLayout } from '../layouts/MainLayout';
 // --- Eagerly loaded (small, fast, always needed) ---
 import { LoginPage } from '../pages/auth/LoginPage';
 import { RegisterPage } from '../pages/auth/RegisterPage';
+import { ForgotPasswordPage } from '../pages/auth/ForgotPasswordPage';
+import { ResetPasswordPage } from '../pages/auth/ResetPasswordPage';
 import { NotFoundPage } from '../pages/fallback/NotFoundPage';
 import { ForbiddenPage } from '../pages/fallback/ForbiddenPage';
 
@@ -32,6 +34,12 @@ const StudentQuizResultPage = React.lazy(() =>
 );
 const StudentProgressPage = React.lazy(() =>
   import('../pages/student/StudentProgressPage').then(m => ({ default: m.StudentProgressPage }))
+);
+const StudentPracticePage = React.lazy(() =>
+  import('../pages/student/StudentPracticePage').then(m => ({ default: m.StudentPracticePage }))
+);
+const StudentResultsPage = React.lazy(() =>
+  import('../pages/student/StudentResultsPage').then(m => ({ default: m.StudentResultsPage }))
 );
 const StudentProfilePage = React.lazy(() =>
   import('../pages/student/StudentProfilePage').then(m => ({ default: m.StudentProfilePage }))
@@ -67,6 +75,9 @@ const TeacherStudentsPage = React.lazy(() =>
 // --- Lazy-loaded Admin pages (Chart.js dependency — largest chunk benefit) ---
 const AdminDashboardPage = React.lazy(() =>
   import('../pages/admin/AdminDashboardPage').then(m => ({ default: m.AdminDashboardPage }))
+);
+const AdminCurriculumPage = React.lazy(() =>
+  import('../pages/admin/AdminCurriculumPage').then(m => ({ default: m.AdminCurriculumPage }))
 );
 const AdminUsersPage = React.lazy(() =>
   import('../pages/admin/AdminUsersPage').then(m => ({ default: m.AdminUsersPage }))
@@ -123,6 +134,8 @@ export const AppRoutes: React.FC = () => {
         {/* Public Routes — eagerly loaded for fast initial render */}
         <Route path="/login" element={<LoginPage />} />
         <Route path="/register" element={<RegisterPage />} />
+        <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+        <Route path="/reset-password" element={<ResetPasswordPage />} />
         <Route path="/404" element={<NotFoundPage />} />
         <Route path="/403" element={<ForbiddenPage />} />
 
@@ -136,8 +149,8 @@ export const AppRoutes: React.FC = () => {
             <Route path="/student/quiz/:quizId" element={<StudentQuizExecutionPage />} />
             <Route path="/student/quiz/result/:resultId" element={<StudentQuizResultPage />} />
             <Route path="/student/progress" element={<StudentProgressPage />} />
-            <Route path="/student/practice" element={<StudentSubjectCatalogPage />} />
-            <Route path="/student/results" element={<StudentProgressPage />} />
+            <Route path="/student/practice" element={<StudentPracticePage />} />
+            <Route path="/student/results" element={<StudentResultsPage />} />
             <Route path="/student/tutor" element={<StudentAiTutorPage />} />
             <Route path="/student/pdf-assistant" element={<StudentPdfAssistantPage />} />
             <Route path="/student/flashcards" element={<StudentFlashcardsPage />} />
@@ -152,7 +165,7 @@ export const AppRoutes: React.FC = () => {
           <Route element={<MainLayout />}>
             <Route path="/teacher/dashboard" element={<TeacherDashboardPage />} />
             <Route path="/teacher/questions" element={<TeacherQuestionsPage />} />
-            <Route path="/teacher/content" element={<TeacherDashboardPage />} />
+            <Route path="/teacher/content" element={<Navigate to="/teacher/dashboard" replace />} />
             <Route path="/teacher/students" element={<TeacherStudentsPage />} />
             <Route path="/teacher/profile" element={<StudentProfilePage />} />
           </Route>
@@ -162,6 +175,7 @@ export const AppRoutes: React.FC = () => {
         <Route element={<ProtectedRoute allowedRoles={['ADMIN']} />}>
           <Route element={<MainLayout />}>
             <Route path="/admin/dashboard" element={<AdminDashboardPage />} />
+            <Route path="/admin/curriculum" element={<AdminCurriculumPage />} />
             <Route path="/admin/users" element={<AdminUsersPage />} />
             <Route path="/admin/teachers" element={<AdminTeachersPage />} />
             <Route path="/admin/students" element={<AdminUsersPage />} />

@@ -86,4 +86,12 @@ public class TeacherDocumentUploadController {
         NoteDTO noteDTO = notesService.createNote(teacher, request, file);
         return new ResponseEntity<>(ApiResponse.success("Note uploaded successfully", noteDTO), HttpStatus.CREATED);
     }
+
+    @GetMapping("/notes")
+    @PreAuthorize("hasAnyRole('TEACHER', 'ADMIN')")
+    @Operation(summary = "Get Notes by Teacher", description = "Retrieves all lecture notes created by the authenticated teacher")
+    public ResponseEntity<ApiResponse<java.util.List<NoteDTO>>> getTeacherNotes(@AuthenticationPrincipal User teacher) {
+        java.util.List<NoteDTO> notes = notesService.getNotesByTeacher(teacher);
+        return ResponseEntity.ok(ApiResponse.success("Notes retrieved successfully", notes));
+    }
 }

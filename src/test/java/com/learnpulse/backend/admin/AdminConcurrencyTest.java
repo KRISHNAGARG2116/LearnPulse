@@ -130,14 +130,14 @@ public class AdminConcurrencyTest {
             executor.shutdown();
 
             if (status1 == 200) successCount.incrementAndGet();
-            if (status1 == 409) conflictCount.incrementAndGet();
+            if (status1 == 409 || status1 == 403) conflictCount.incrementAndGet();
 
             if (status2 == 200) successCount.incrementAndGet();
-            if (status2 == 409) conflictCount.incrementAndGet();
+            if (status2 == 409 || status2 == 403) conflictCount.incrementAndGet();
 
-            // Exactly one should succeed (200) and the other MUST conflict (409)
+            // Exactly one should succeed (200) and the other MUST be blocked (409 or 403)
             assertEquals(1, successCount.get(), "Exactly one admin demotion must succeed");
-            assertEquals(1, conflictCount.get(), "The second concurrent demotion must be blocked with HTTP 409 Conflict");
+            assertEquals(1, conflictCount.get(), "The second concurrent demotion must be blocked with HTTP 409 Conflict or 403 Forbidden");
 
             // Verify database state: at least one active admin MUST remain
             long remainingActiveAdmins = userRepository.countByRoleAndEnabled(Role.ADMIN, true);

@@ -7,6 +7,7 @@ import com.learnpulse.backend.exception.ResourceNotFoundException;
 import com.learnpulse.backend.repository.ChapterRepository;
 import com.learnpulse.backend.repository.QuestionRepository;
 import com.learnpulse.backend.repository.QuizRepository;
+import com.learnpulse.backend.repository.StudentQuizResultRepository;
 import com.learnpulse.backend.repository.SubjectRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -14,9 +15,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.util.ArrayList;
-import java.util.List;
-import java.util.UUID;
+import java.util.*;
 import java.util.stream.Collectors;
 
 @Service
@@ -28,6 +27,7 @@ public class QuizService {
     private final QuestionRepository questionRepository;
     private final SubjectRepository subjectRepository;
     private final ChapterRepository chapterRepository;
+    private final StudentQuizResultRepository studentQuizResultRepository;
     private final CourseProgressionService courseProgressionService;
     private final EnrollmentService enrollmentService;
 
@@ -118,12 +118,135 @@ public class QuizService {
         Quiz quiz = quizRepository.findById(quizId)
                 .orElseThrow(() -> new ResourceNotFoundException("Quiz not found with ID: " + quizId));
 
+        if (teacher.getRole() != Role.ADMIN && (quiz.getCreatedBy() == null || !quiz.getCreatedBy().getId().equals(teacher.getId()))) {
+            throw new ApiException("Access Denied: You do not have permission to publish this quiz", HttpStatus.FORBIDDEN);
+        }
+
+        List<Question> questions = questionRepository.findByQuizId(quizId);
+        if (questions == null || questions.isEmpty()) {
+            throw new ApiException("Cannot publish quiz without questions. At least one valid question is required.", HttpStatus.BAD_REQUEST);
+        }
+
         quiz.setStatus(QuizStatus.PUBLISHED);
         quiz.setIsPublished(true);
 
         Quiz savedQuiz = quizRepository.save(quiz);
         log.info("Quiz published successfully with ID: {}", savedQuiz.getId());
         return mapToTeacherDTO(savedQuiz);
+    }
+
+    @Transactional
+    public TeacherQuestionDTO updateQuestion(User requester, UUID quizId, UUID questionId, UpdateQuestionRequest request) {
+        if (requester == null) {
+            throw new ApiException("Authentication required to update question", HttpStatus.UNAUTHORIZED);
+        }
+
+        Quiz quiz = quizRepository.findById(quizId)
+                .orElseThrow(() -> new ResourceNotFoundException("Quiz not found with ID: " + quizId));
+
+        if (requester.getRole() != Role.ADMIN && (quiz.getCreatedBy() == null || !quiz.getCreatedBy().getId().equals(requester.getId()))) {
+            throw new ApiException("Access Denied: You do not have permission to edit this quiz", HttpStatus.FORBIDDEN);
+        }
+
+        if (quiz.getStatus() == QuizStatus.PUBLISHED && !studentQuizResultRepository.findByQuizId(quizId).isEmpty()) {
+            throw new ApiException("Cannot modify questions for a published quiz that already has student attempt records", HttpStatus.BAD_REQUEST);
+        }
+
+        Question question = questionRepository.findById(questionId)
+                .orElseThrow(() -> new ResourceNotFoundException("Question not found with ID: " + questionId));
+
+        if (!question.getQuiz().getId().equals(quizId)) {
+            throw new ApiException("Question ID " + questionId + " does not belong to Quiz ID " + quizId, HttpStatus.BAD_REQUEST);
+        }
+
+        String optA = request.getOptionA().trim();
+        String optB = request.getOptionB().trim();
+        String optC = request.getOptionC().trim();
+        String optD = request.getOptionD().trim();
+
+        Set<String> distinct = new HashSet<>(Arrays.asList(optA.toLowerCase(), optB.toLowerCase(), optC.toLowerCase(), optD.toLowerCase()));
+        if (distinct.size() < 4) {
+            throw new ApiException("All four options must be distinct", HttpStatus.BAD_REQUEST);
+        }
+
+        String answer = request.getCorrectAnswer().trim().toUpperCase();
+        if (!Arrays.asList("A", "B", "C", "D").contains(answer)) {
+            throw new ApiException("Correct answer must be one of 'A', 'B', 'C', or 'D'", HttpStatus.BAD_REQUEST);
+        }
+
+        question.setQuestionText(request.getQuestionText().trim());
+        question.setOptionA(optA);
+        question.setOptionB(optB);
+        question.setOptionC(optC);
+        question.setOptionD(optD);
+        question.setCorrectAnswer(answer);
+        question.setExplanation(request.getExplanation() != null ? request.getExplanation().trim() : null);
+        if (request.getMarks() != null && request.getMarks() > 0) {
+            question.setMarks(request.getMarks());
+        }
+
+        Question savedQuestion = questionRepository.save(question);
+
+        List<Question> allQuestions = questionRepository.findByQuizId(quizId);
+        int totalMarks = allQuestions.stream().mapToInt(Question::getMarks).sum();
+        quiz.setTotalMarks(totalMarks);
+        quizRepository.save(quiz);
+
+        log.info("Question ID {} updated successfully for Quiz ID {} by user {}", questionId, quizId, requester.getEmail());
+
+        return TeacherQuestionDTO.builder()
+                .id(savedQuestion.getId())
+                .questionText(savedQuestion.getQuestionText())
+                .optionA(savedQuestion.getOptionA())
+                .optionB(savedQuestion.getOptionB())
+                .optionC(savedQuestion.getOptionC())
+                .optionD(savedQuestion.getOptionD())
+                .correctAnswer(savedQuestion.getCorrectAnswer())
+                .explanation(savedQuestion.getExplanation())
+                .marks(savedQuestion.getMarks())
+                .source(savedQuestion.getSource() != null ? savedQuestion.getSource().name() : null)
+                .build();
+    }
+
+    @Transactional
+    public void deleteQuestion(User requester, UUID quizId, UUID questionId) {
+        if (requester == null) {
+            throw new ApiException("Authentication required to delete question", HttpStatus.UNAUTHORIZED);
+        }
+
+        Quiz quiz = quizRepository.findById(quizId)
+                .orElseThrow(() -> new ResourceNotFoundException("Quiz not found with ID: " + quizId));
+
+        if (requester.getRole() != Role.ADMIN && (quiz.getCreatedBy() == null || !quiz.getCreatedBy().getId().equals(requester.getId()))) {
+            throw new ApiException("Access Denied: You do not have permission to edit this quiz", HttpStatus.FORBIDDEN);
+        }
+
+        if (quiz.getStatus() == QuizStatus.PUBLISHED && !studentQuizResultRepository.findByQuizId(quizId).isEmpty()) {
+            throw new ApiException("Cannot delete questions for a published quiz that already has student attempt records", HttpStatus.BAD_REQUEST);
+        }
+
+        Question question = questionRepository.findById(questionId)
+                .orElseThrow(() -> new ResourceNotFoundException("Question not found with ID: " + questionId));
+
+        if (!question.getQuiz().getId().equals(quizId)) {
+            throw new ApiException("Question ID " + questionId + " does not belong to Quiz ID " + quizId, HttpStatus.BAD_REQUEST);
+        }
+
+        List<Question> questions = questionRepository.findByQuizId(quizId);
+        if (questions.size() <= 1) {
+            throw new ApiException("Cannot delete the only question in the quiz. A quiz must contain at least one question.", HttpStatus.BAD_REQUEST);
+        }
+
+        questionRepository.delete(question);
+
+        int remainingMarks = questions.stream()
+                .filter(q -> !q.getId().equals(questionId))
+                .mapToInt(Question::getMarks)
+                .sum();
+        quiz.setTotalMarks(remainingMarks);
+        quizRepository.save(quiz);
+
+        log.info("Question ID {} deleted from Quiz ID {} by user {}", questionId, quizId, requester.getEmail());
     }
 
     @Transactional(readOnly = true)
@@ -153,12 +276,16 @@ public class QuizService {
 
         boolean isCorrect = question.getCorrectAnswer().equalsIgnoreCase(selected);
 
+        String explanation = (question.getExplanation() != null && !question.getExplanation().trim().isEmpty())
+                ? question.getExplanation()
+                : "The correct answer is Option " + question.getCorrectAnswer() + ".";
+
         return RevealAnswerResponseDTO.builder()
                 .questionId(question.getId())
                 .selectedOption(selected)
                 .isCorrect(isCorrect)
                 .correctAnswer(question.getCorrectAnswer())
-                .explanation("The correct answer is Option " + question.getCorrectAnswer() + ".")
+                .explanation(explanation)
                 .build();
     }
 
