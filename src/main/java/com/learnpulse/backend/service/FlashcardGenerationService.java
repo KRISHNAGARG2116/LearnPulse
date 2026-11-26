@@ -62,10 +62,17 @@ public class FlashcardGenerationService {
             throw new ApiException("Educational content exceeds maximum allowed length of " + AiLimitsConstants.MAX_FLASHCARDS_CHARS + " characters.", HttpStatus.BAD_REQUEST);
         }
 
-        int targetCardCount = (request.getCardCount() != null) ? request.getCardCount() : 5;
-        if (targetCardCount < 1 || targetCardCount > 20) {
+        // Demonstration optimization: bound content to 2500 chars for rapid sub-30s inference
+        int maxDemoChars = 2500;
+        if (content.length() > maxDemoChars) {
+            content = content.substring(0, maxDemoChars);
+        }
+
+        int requestedCount = (request.getCardCount() != null) ? request.getCardCount() : 5;
+        if (requestedCount < 1 || requestedCount > 20) {
             throw new ApiException("Card count must be between 1 and 20.", HttpStatus.BAD_REQUEST);
         }
+        int targetCardCount = Math.min(requestedCount, 5);
 
         log.info("Student {} requesting flashcards generation (content length: {} chars, target count: {})",
                 currentUser.getEmail(), content.length(), targetCardCount);

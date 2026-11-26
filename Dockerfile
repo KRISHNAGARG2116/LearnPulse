@@ -48,13 +48,11 @@ USER appuser
 EXPOSE 8080
 
 # Container-aware JVM options: 75% max RAM percentage, headless, container support
-ENV SERVER_PORT=8080 \
-    SPRING_PROFILES_ACTIVE=prod \
-    JAVA_OPTS="-XX:+UseContainerSupport -XX:MaxRAMPercentage=75.0 -XX:InitialRAMPercentage=50.0 -Djava.security.egd=file:/dev/./urandom"
+ENV JAVA_OPTS="-XX:+UseContainerSupport -XX:MaxRAMPercentage=75.0 -XX:InitialRAMPercentage=50.0 -Djava.awt.headless=true -Djava.security.egd=file:/dev/./urandom"
 
-# Health check using the foundational status endpoint
-HEALTHCHECK --interval=30s --timeout=5s --start-period=45s --retries=3 \
-    CMD curl -f http://localhost:8080/api/v1/status || exit 1
+# Healthcheck definition targeting BaseStatusController
+HEALTHCHECK --interval=15s --timeout=5s --start-period=30s --retries=3 \
+  CMD curl -f http://localhost:8080/api/v1/status || exit 1
 
-# Exec-form entrypoint to allow proper propagation of OS signals (SIGTERM/SIGINT)
+# Execute Spring Boot application
 ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS -jar app.jar"]

@@ -57,6 +57,12 @@ public class CodeExplanationService {
             throw new ApiException("Source code exceeds maximum allowed length of " + AiLimitsConstants.MAX_CODE_EXPLAIN_CHARS + " characters.", HttpStatus.BAD_REQUEST);
         }
 
+        // Demonstration optimization: bound code snippet to 2500 chars for sub-30s inference
+        int maxDemoChars = 2500;
+        if (code.length() > maxDemoChars) {
+            code = code.substring(0, maxDemoChars);
+        }
+
         log.info("Student {} requesting static code explanation (length: {} chars)", currentUser.getEmail(), code.length());
 
         Prompt prompt = promptManager.buildCodeExplanationPrompt(code, request.getLanguage());

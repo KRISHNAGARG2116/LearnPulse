@@ -1,0 +1,77 @@
+server:
+  port: 8080
+  servlet:
+    context-path: /
+
+spring:
+  application:
+    name: learning-assistant
+
+  main:
+    allow-bean-definition-overriding: true
+
+  ai:
+    ollama:
+      base-url: ${OLLAMA_BASE_URL:http://localhost:11434}
+      chat:
+        options:
+          model: ${OLLAMA_MODEL:qwen2.5-coder:0.5b}
+          temperature: ${OLLAMA_TEMPERATURE:0.7}
+      embedding:
+        options:
+          model: ${OLLAMA_EMBEDDING_MODEL:nomic-embed-text:latest}
+    vectorstore:
+      pgvector:
+        dimensions: 768
+        distance-type: COSINE_DISTANCE
+
+  autoconfigure:
+    exclude:
+      - org.springframework.ai.autoconfigure.vectorstore.pgvector.PgVectorStoreAutoConfiguration
+
+  servlet:
+    multipart:
+      max-file-size: 20MB
+      max-request-size: 20MB
+
+  datasource:
+    # ISOLATED TEST DATABASE: strictly dedicated to integration and unit tests
+    url: jdbc:postgresql://${TEST_DB_HOST:localhost}:${TEST_DB_PORT:5432}/${TEST_DB_NAME:learning_assistant_test_db}
+    username: ${TEST_DB_USERNAME:postgres}
+    password: ${TEST_DB_PASSWORD:}
+    driver-class-name: org.postgresql.Driver
+    hikari:
+      maximum-pool-size: 10
+      minimum-idle: 2
+      idle-timeout: 300000
+      connection-timeout: 20000
+      pool-name: LearningAssistantTestHikariCP
+
+  jpa:
+    database-platform: org.hibernate.dialect.PostgreSQLDialect
+    hibernate:
+      ddl-auto: update
+    show-sql: false
+    properties:
+      hibernate:
+        format_sql: true
+
+rag:
+  chunk-size: ${RAG_CHUNK_SIZE:800}
+  chunk-overlap: ${RAG_CHUNK_OVERLAP:100}
+  min-chunk-size: ${RAG_MIN_CHUNK_SIZE:20}
+  top-k: ${RAG_TOP_K:4}
+  similarity-threshold: ${RAG_SIMILARITY_THRESHOLD:0.5}
+
+jwt:
+  secret: ${JWT_SECRET:}
+  access-token-expiration-ms: 900000
+  refresh-token-expiration-ms: 604800000
+
+file:
+  upload-dir: ${TEST_FILE_UPLOAD_DIR:target/test-uploads/}
+  max-size-bytes: 20971520
+
+admin:
+  email: ${ADMIN_EMAIL:admin@learnpulse.ai}
+  password: ${ADMIN_PASSWORD:}

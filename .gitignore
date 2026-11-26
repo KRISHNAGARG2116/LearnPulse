@@ -28,3 +28,13 @@ jdk21_clean.tar.gz
 # Runtime Uploads Directory
 uploads/
 
+# Frontend build outputs and cache
+dist/
+dist-ssr/
+*.tsbuildinfo
+node_modules/
+.npm/
+
+# Test coverage
+coverage/
+

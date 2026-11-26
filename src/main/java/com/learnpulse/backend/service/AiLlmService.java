@@ -139,13 +139,15 @@ public class AiLlmService {
      */
     private List<Message> buildConversationHistoryMessages(UUID userId, String conversationId) {
         try {
-            // Retrieve last 10 records descending to prevent prompt explosion, then reverse to chronological asc order
+            // Retrieve recent records, limiting to latest 2 turns (4 messages) for sub-30s CPU multi-turn tutor inference
             List<AiChatHistory> historyRecords = chatHistoryRepository.findTop10ByUserIdAndConversationIdOrderByCreatedAtDesc(userId, conversationId);
             if (historyRecords == null || historyRecords.isEmpty()) {
                 return Collections.emptyList();
             }
 
-            List<AiChatHistory> chronologicalList = new ArrayList<>(historyRecords);
+            // Keep only latest 2 conversation turns
+            List<AiChatHistory> recentRecords = historyRecords.size() > 2 ? historyRecords.subList(0, 2) : historyRecords;
+            List<AiChatHistory> chronologicalList = new ArrayList<>(recentRecords);
             Collections.reverse(chronologicalList);
 
             List<Message> historyMessages = new ArrayList<>();

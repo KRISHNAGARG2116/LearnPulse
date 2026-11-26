@@ -24,7 +24,7 @@ public class PgVectorStoreConfig {
                 embeddingClient,
                 EMBEDDING_DIMENSIONS,
                 PgVectorStore.PgDistanceType.COSINE_DISTANCE,
-                true,
+                false,
                 PgVectorStore.PgIndexType.HNSW
         );
     }

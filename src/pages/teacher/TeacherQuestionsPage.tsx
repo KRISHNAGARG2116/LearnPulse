@@ -15,6 +15,7 @@ import {
   GeneratedQuizResponse,
   UpdateQuestionRequest
 } from '../../types/lms';
+import { useAiTask } from '../../context/AiTaskContext';
 import {
   Sparkles,
   BookOpen,
@@ -49,6 +50,29 @@ export const TeacherQuestionsPage: React.FC = () => {
   const [generating, setGenerating] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [successResponse, setSuccessResponse] = useState<GeneratedQuizResponse | null>(null);
+
+  // Background Non-Blocking AI Task Hook
+  const { startTask, getTask } = useAiTask();
+  const quizTask = getTask('QUIZ');
+
+  // Synchronize with background task across navigation
+  useEffect(() => {
+    if (quizTask) {
+      if (quizTask.status === 'running') {
+        setGenerating(true);
+      } else if (quizTask.status === 'completed') {
+        setGenerating(false);
+        if (quizTask.result && !successResponse) {
+          setSuccessResponse(quizTask.result);
+        }
+      } else if (quizTask.status === 'failed') {
+        setGenerating(false);
+        if (quizTask.error && !error) {
+          setError(quizTask.error);
+        }
+      }
+    }
+  }, [quizTask]);
 
   // Publishing State
   const [publishing, setPublishing] = useState<boolean>(false);
@@ -156,15 +180,26 @@ export const TeacherQuestionsPage: React.FC = () => {
     setPublishError(null);
     setEditingIndex(null);
 
+    const docObj = documents.find((d) => d.id === selectedDocId);
+    const docName = docObj?.originalFileName || 'Document';
+    const taskTitle = `Generating Quiz from ${docName}`;
+
     try {
-      const response = await generateAiQuiz({
-        documentId: selectedDocId,
-        questionCount,
-        difficulty,
-        quizTitle: quizTitle.trim() || undefined,
-        teacherPriorities: teacherPriorities.trim() || undefined,
-        customInstructions: customInstructions.trim() || undefined,
-      });
+      const response = await startTask(
+        'QUIZ',
+        taskTitle,
+        '/teacher/questions',
+        () =>
+          generateAiQuiz({
+            documentId: selectedDocId,
+            questionCount,
+            difficulty,
+            quizTitle: quizTitle.trim() || undefined,
+            teacherPriorities: teacherPriorities.trim() || undefined,
+            customInstructions: customInstructions.trim() || undefined,
+          }),
+        `AI Quiz (${questionCount} questions)`
+      );
 
       setSuccessResponse(response);
     } catch (err: any) {

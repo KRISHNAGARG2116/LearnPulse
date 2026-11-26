@@ -94,11 +94,11 @@ public class DocumentRagService {
         // 2. Ensure Document is Indexed into PgVectorStore (Idempotent Ingestion)
         ensureDocumentIndexed(document);
 
-        // 3. Perform Vector Similarity Retrieval
+        // 3. Perform Vector Similarity Retrieval (limit to top 2 chunks for fast demo grounding)
         List<Document> retrievedChunks = retrievalService.retrieveRelevantChunks(
                 question,
                 documentId,
-                retrievalService.getDefaultTopK(),
+                Math.min(retrievalService.getDefaultTopK(), 2),
                 retrievalService.getDefaultSimilarityThreshold()
         );
 

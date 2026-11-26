@@ -82,11 +82,12 @@ public class AiQuizGenerationService {
             throw new ApiException("Document ID is required", HttpStatus.BAD_REQUEST);
         }
 
-        // 2. Validate Question Count Limits
-        int targetQuestionCount = (request.getQuestionCount() != null) ? request.getQuestionCount() : 5;
-        if (targetQuestionCount < 1 || targetQuestionCount > 20) {
+        // 2. Validate Question Count Limits (clamp to demonstration-optimal count max 5)
+        int requestedCount = (request.getQuestionCount() != null) ? request.getQuestionCount() : 5;
+        if (requestedCount < 1 || requestedCount > 20) {
             throw new ApiException("Question count must be between 1 and 20", HttpStatus.BAD_REQUEST);
         }
+        int targetQuestionCount = Math.min(requestedCount, 5);
 
         // 3. Document Retrieval & Access Checks
         UUID docId = request.getDocumentId();
@@ -105,15 +106,24 @@ public class AiQuizGenerationService {
             }
         }
 
-        // 4. Validate Document Content Availability
+        // 4. Validate Document Content Availability & Optimize Prompt Context Window
         String extractedText = document.getExtractedText();
         if (!StringUtils.hasText(extractedText)) {
             throw new ApiException("Document text content is empty or has not been extracted yet", HttpStatus.BAD_REQUEST);
         }
 
+        // Bound to optimal demo length (3500 chars) for sub-minute CPU inference
+        int maxQuizChars = 3500;
         String contentForPrompt = extractedText.trim();
-        if (contentForPrompt.length() > AiLimitsConstants.MAX_QUIZ_GEN_CHARS) {
-            contentForPrompt = contentForPrompt.substring(0, AiLimitsConstants.MAX_QUIZ_GEN_CHARS);
+        if (contentForPrompt.length() > maxQuizChars) {
+            if (StringUtils.hasText(request.getTopic()) && contentForPrompt.toLowerCase().contains(request.getTopic().toLowerCase())) {
+                int topicIdx = contentForPrompt.toLowerCase().indexOf(request.getTopic().toLowerCase());
+                int start = Math.max(0, topicIdx - 400);
+                int end = Math.min(contentForPrompt.length(), start + maxQuizChars);
+                contentForPrompt = contentForPrompt.substring(start, end);
+            } else {
+                contentForPrompt = contentForPrompt.substring(0, maxQuizChars);
+            }
         }
 
         log.info("Generating AI quiz for user {} from document '{}' (ID: {}) with target question count: {}",
@@ -150,10 +160,19 @@ public class AiQuizGenerationService {
             if (aiTelemetryService != null) {
                 aiTelemetryService.recordOperation("AI_QUIZ_GENERATION", "qwen2.5-coder:7b", currentUser, startTime, Instant.now(), "SUCCESS", promptTokens, compTokens, provenance, null);
             }
+        } catch (ApiException apiEx) {
+            throw apiEx;
         } catch (Exception ex) {
             log.error("AI service failure during quiz generation: {}", ex.getMessage(), ex);
             if (aiTelemetryService != null) {
                 aiTelemetryService.recordOperation("AI_QUIZ_GENERATION", "qwen2.5-coder:7b", currentUser, startTime, Instant.now(), "FAILED", Math.max(1, contentForPrompt.length() / 4), 0, "LOCAL_ESTIMATION", ex.getMessage());
+            }
+            String detail = ex.getMessage();
+            if (detail != null && (detail.contains("404") || detail.toLowerCase().contains("not found"))) {
+                throw new ApiException("The AI quiz generation service failed: AI model not found in Ollama runtime. Please ensure the model is installed.", HttpStatus.SERVICE_UNAVAILABLE);
+            }
+            if (detail != null && detail.toLowerCase().contains("system memory")) {
+                throw new ApiException("The AI quiz generation service failed: Insufficient system memory for AI model in Ollama runtime.", HttpStatus.SERVICE_UNAVAILABLE);
             }
             throw new ApiException("The AI quiz generation service is currently offline or unreachable. Please try again later.", HttpStatus.SERVICE_UNAVAILABLE);
         }
@@ -293,12 +312,39 @@ public class AiQuizGenerationService {
                 continue;
             }
 
-            // Verify correct answer is one of A, B, C, D
+            // Verify and normalize correct answer key to one of A, B, C, D
             String answerKey = q.getCorrectAnswer() != null ? q.getCorrectAnswer().trim().toUpperCase() : "";
+            if (answerKey.startsWith("OPTION ") && answerKey.length() >= 8) {
+                answerKey = answerKey.substring(7).trim();
+            }
+            if (answerKey.length() > 1 && (answerKey.charAt(1) == '.' || answerKey.charAt(1) == ')' || answerKey.charAt(1) == ':' || answerKey.charAt(1) == '-')) {
+                answerKey = answerKey.substring(0, 1).trim();
+            }
             if (!Arrays.asList("A", "B", "C", "D").contains(answerKey)) {
-                log.warn("Skipping question with invalid correct answer key '{}'", answerKey);
+                // If the LLM returned the option text itself instead of the letter key
+                if (answerKey.equalsIgnoreCase(optA)) {
+                    answerKey = "A";
+                } else if (answerKey.equalsIgnoreCase(optB)) {
+                    answerKey = "B";
+                } else if (answerKey.equalsIgnoreCase(optC)) {
+                    answerKey = "C";
+                } else if (answerKey.equalsIgnoreCase(optD)) {
+                    answerKey = "D";
+                } else if (optA.toUpperCase().contains(answerKey)) {
+                    answerKey = "A";
+                } else if (optB.toUpperCase().contains(answerKey)) {
+                    answerKey = "B";
+                } else if (optC.toUpperCase().contains(answerKey)) {
+                    answerKey = "C";
+                } else if (optD.toUpperCase().contains(answerKey)) {
+                    answerKey = "D";
+                }
+            }
+            if (!Arrays.asList("A", "B", "C", "D").contains(answerKey)) {
+                log.warn("Skipping question with invalid correct answer key '{}'", q.getCorrectAnswer());
                 continue;
             }
+            q.setCorrectAnswer(answerKey);
 
             // Deduplicate questions by normalized question text
             String normalizedKey = qText.toLowerCase();

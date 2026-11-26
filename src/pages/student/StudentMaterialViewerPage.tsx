@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { getChapterById, getDocuments, getNotes, summarizeContent } from '../../api/lmsApi';
 import { ChapterDTO, DocumentDTO, NoteDTO, SummarizeResponse } from '../../types/lms';
+import { useAiTask } from '../../context/AiTaskContext';
 import { PdfViewer } from '../../components/PdfViewer';
 import {
   FileText,
@@ -43,6 +44,30 @@ export const StudentMaterialViewerPage: React.FC = () => {
   const [summaryResult, setSummaryResult] = useState<SummarizeResponse | null>(null);
   const [summaryError, setSummaryError] = useState<string | null>(null);
   const [showSummaryModal, setShowSummaryModal] = useState<boolean>(false);
+
+  // Background Non-Blocking AI Task Hook
+  const { startTask, getTask } = useAiTask();
+  const summaryTask = getTask('SUMMARIZE');
+
+  // Synchronize with background task across navigation
+  useEffect(() => {
+    if (summaryTask) {
+      if (summaryTask.status === 'running') {
+        setSummarizing(true);
+        setShowSummaryModal(true);
+      } else if (summaryTask.status === 'completed') {
+        setSummarizing(false);
+        if (summaryTask.result && !summaryResult) {
+          setSummaryResult(summaryTask.result);
+        }
+      } else if (summaryTask.status === 'failed') {
+        setSummarizing(false);
+        if (summaryTask.error && !summaryError) {
+          setSummaryError(summaryTask.error);
+        }
+      }
+    }
+  }, [summaryTask]);
 
   useEffect(() => {
     if (!chapterId) return;
@@ -106,13 +131,21 @@ export const StudentMaterialViewerPage: React.FC = () => {
       return;
     }
 
-    // Limit to max allowable characters (under 20,000 max character limit)
-    const sanitizedContent = rawText.slice(0, 19500);
+    // Bound to optimal demonstration size (3,000 max characters) for rapid CPU summarization
+    const sanitizedContent = rawText.slice(0, 3000);
+    const docTitle = selectedDoc?.originalFileName || selectedNote?.title || 'Material';
+    const taskTitle = `Summarizing ${docTitle}`;
 
     try {
       setSummarizing(true);
       setShowSummaryModal(true);
-      const res = await summarizeContent({ content: sanitizedContent });
+      const res = await startTask(
+        'SUMMARIZE',
+        taskTitle,
+        window.location.pathname,
+        () => summarizeContent({ content: sanitizedContent }),
+        'AI Structured Summary'
+      );
       setSummaryResult(res);
     } catch (err: any) {
       setSummaryError(

@@ -83,7 +83,6 @@ public class SecurityConfig {
                                 "/swagger-ui/**",
                                 "/swagger-ui.html",
                                 "/",
-                                "/quiz.html",
                                 "/static/**",
                                 "/*.html",
                                 "/*.css",

@@ -140,15 +140,10 @@
             <version>${springdoc.version}</version>
         </dependency>
 
-        <!-- Spring Boot Testing -->
+        <!-- Spring Boot Testing (required for TestDatabaseSafetyGuard & test isolation listener) -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-test</artifactId>
-            <scope>test</scope>
-        </dependency>
-        <dependency>
-            <groupId>org.springframework.security</groupId>
-            <artifactId>spring-security-test</artifactId>
             <scope>test</scope>
         </dependency>
     </dependencies>

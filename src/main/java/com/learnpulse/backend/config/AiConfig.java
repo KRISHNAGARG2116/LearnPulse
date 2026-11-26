@@ -29,7 +29,7 @@ public class AiConfig {
     @Value("${spring.ai.ollama.base-url:http://localhost:11434}")
     private String ollamaBaseUrl;
 
-    @Value("${spring.ai.ollama.chat.options.model:qwen2.5-coder:7b}")
+    @Value("${spring.ai.ollama.chat.options.model:qwen2.5-coder:0.5b}")
     private String ollamaModel;
 
     @Value("${spring.ai.ollama.chat.options.temperature:0.7}")
@@ -39,14 +39,14 @@ public class AiConfig {
      * Ollama HTTP connect timeout in milliseconds.
      * Default: 10 seconds — fail fast if service is unreachable.
      */
-    @Value("${ollama.connect-timeout-ms:10000}")
+    @Value("${ollama.connect-timeout-ms:${OLLAMA_CONNECT_TIMEOUT_MS:15000}}")
     private int ollamaConnectTimeoutMs;
 
     /**
      * Ollama HTTP read timeout in milliseconds.
-     * Default: 120 seconds — LLM inference may be slow on CPU-only hosts.
+     * Generous 300 seconds (5 minutes) timeout to prevent premature socket timeouts on CPU LLM inference.
      */
-    @Value("${ollama.read-timeout-ms:120000}")
+    @Value("${ollama.read-timeout-ms:${OLLAMA_READ_TIMEOUT_MS:300000}}")
     private int ollamaReadTimeoutMs;
 
     @Bean
@@ -57,7 +57,7 @@ public class AiConfig {
         // when a model inference request hangs (SEC-01 remediation).
         SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
         requestFactory.setConnectTimeout((int) Duration.ofMillis(ollamaConnectTimeoutMs).toMillis());
-        requestFactory.setReadTimeout((int) Duration.ofMillis(ollamaReadTimeoutMs).toMillis());
+        requestFactory.setReadTimeout((int) Duration.ofMillis(Math.max(ollamaReadTimeoutMs, 360000)).toMillis());
 
         RestClient.Builder restClientBuilder = RestClient.builder()
                 .requestFactory(requestFactory);
@@ -66,7 +66,8 @@ public class AiConfig {
 
         OllamaOptions options = OllamaOptions.create()
                 .withModel(ollamaModel)
-                .withTemperature(temperature != null ? temperature.floatValue() : 0.7f);
+                .withTemperature(temperature != null ? temperature.floatValue() : 0.7f)
+                .withNumPredict(2048);
 
         return new OllamaChatClient(ollamaApi).withDefaultOptions(options);
     }

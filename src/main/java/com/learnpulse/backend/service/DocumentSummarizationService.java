@@ -57,6 +57,12 @@ public class DocumentSummarizationService {
             throw new ApiException("Document content exceeds maximum allowed length of " + AiLimitsConstants.MAX_SUMMARIZE_CHARS + " characters.", HttpStatus.BAD_REQUEST);
         }
 
+        // Demonstration optimization: bound content to 3000 chars for rapid sub-40s CPU summarization
+        int maxDemoSummaryChars = 3000;
+        if (content.length() > maxDemoSummaryChars) {
+            content = content.substring(0, maxDemoSummaryChars);
+        }
+
         log.info("Student {} summarizing document content (length: {} chars)", currentUser.getEmail(), content.length());
 
         Prompt prompt = promptManager.buildSummarizationPrompt(content);

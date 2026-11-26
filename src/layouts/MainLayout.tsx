@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Outlet, NavLink, useNavigate } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
+import { AiTaskIndicator } from '../components/AiTaskIndicator';
 import {
   LayoutDashboard,
   BookOpen,
@@ -222,6 +223,9 @@ export const MainLayout: React.FC = () => {
           <Outlet />
         </main>
       </div>
+
+      {/* Floating Global Non-Blocking AI Activity Widget */}
+      <AiTaskIndicator />
     </div>
   );
 };

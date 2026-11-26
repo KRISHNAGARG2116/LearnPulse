@@ -24,7 +24,7 @@ public class AiTelemetryService {
     private final AiTelemetryRepository aiTelemetryRepository;
 
     private static final String DEFAULT_PROVIDER = "Ollama";
-    private static final String DEFAULT_MODEL = "qwen2.5-coder:7b";
+    private static final String DEFAULT_MODEL = "qwen2.5-coder:0.5b";
 
     // Reference pricing rates ($ per token for cost modeling)
     private static final double INPUT_TOKEN_RATE = 0.00000015;  // $0.15 per 1M input tokens

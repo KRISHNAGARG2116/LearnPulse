@@ -15,7 +15,7 @@ spring:
       base-url: ${OLLAMA_BASE_URL:http://localhost:11434}
       chat:
         options:
-          model: ${OLLAMA_MODEL:qwen2.5-coder:7b}
+          model: ${OLLAMA_MODEL:qwen2.5-coder:0.5b}
           temperature: ${OLLAMA_TEMPERATURE:0.7}
       embedding:
         options:
@@ -78,3 +78,8 @@ jwt:
 file:
   upload-dir: ${FILE_UPLOAD_DIR:uploads/}
   max-size-bytes: 20971520 # 20 MB
+
+admin:
+  email: ${ADMIN_EMAIL:admin@learnpulse.ai}
+  password: ${ADMIN_PASSWORD:}
+
