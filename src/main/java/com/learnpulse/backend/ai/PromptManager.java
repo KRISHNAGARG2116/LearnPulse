@@ -243,13 +243,11 @@ public class PromptManager {
 
         String dynamicSystemPrompt = String.format("""
             You are an academic study planning coach for the LearnPulse platform.
-            Your role is to create a realistic daily study schedule for a student preparing for an upcoming exam.
+            Your role is to create a realistic daily study schedule of subjects and topics for a student preparing for an upcoming exam.
 
             Strict Guidelines:
-            1. The student has available daily study hours limit of %.1f hours.
-            2. For EVERY single day in the schedule, the sum of all task hours MUST NOT EXCEED %.1f hours.
-            3. Distribute the requested subjects evenly across the available study days.
-            4. Output ONLY a valid JSON object matching this exact schema:
+            1. Distribute the requested subjects evenly across the %d days.
+            2. Output ONLY a valid JSON object matching this exact schema (do not include hours; backend calculates hours):
             {
               "examDate": "%s",
               "daysRemaining": %d,
@@ -260,37 +258,28 @@ public class PromptManager {
                   "tasks": [
                     {
                       "subject": "Subject Name",
-                      "topic": "Specific Topic",
-                      "hours": %.1f
+                      "topic": "Specific Topic"
                     },
                     {
                       "subject": "Subject Name",
-                      "topic": "Specific Topic",
-                      "hours": %.1f
+                      "topic": "Specific Topic"
                     }
                   ]
                 }
               ]
             }
-            5. Do not include comments, placeholder ellipses (...), or trailing commas anywhere in the JSON.
-            6. Do not include markdown code fences or conversational text.
-            """, availableHoursPerDay, availableHoursPerDay, examDateStr, daysRemaining, availableHoursPerDay, taskHours, task2Hours);
+            3. Do not include comments, placeholder ellipses (...), or trailing commas anywhere in the JSON.
+            4. Do not include markdown code fences or conversational text.
+            """, daysRemaining, examDateStr, daysRemaining, availableHoursPerDay);
 
         messages.add(new SystemMessage(dynamicSystemPrompt));
 
         StringBuilder userBuilder = new StringBuilder();
         userBuilder.append("Student Study Parameters:\n");
         userBuilder.append("- Exam Date: ").append(examDateStr).append("\n");
-        userBuilder.append("- Days Remaining: ").append(daysRemaining).append("\n");
-        userBuilder.append("- Available Hours Per Day: ").append(availableHoursPerDay).append("\n");
-        userBuilder.append("- Subjects to Cover: ").append(String.join(", ", subjects)).append("\n\n");
-        userBuilder.append("STRICT DAILY TASK BREAKDOWN CONSTRAINT:\n");
-        userBuilder.append("For each date in the schedule, include exactly 2 tasks:\n");
-        userBuilder.append("  - Task 1: ").append(taskHours).append(" hours\n");
-        userBuilder.append("  - Task 2: ").append(task2Hours).append(" hours\n");
-        userBuilder.append("The sum of task hours for every single day MUST equal ").append(availableHoursPerDay).append(" hours exactly.\n");
-        userBuilder.append("Do NOT allocate more than ").append(availableHoursPerDay).append(" total hours on any date under any circumstances.\n");
-        userBuilder.append("You MUST generate EXACTLY ").append(daysRemaining).append(" daily schedule entries in the \"plan\" array, one for each of these dates:\n");
+        userBuilder.append("- Planning Days: ").append(daysRemaining).append("\n");
+        userBuilder.append("- Subjects to Cover: ").append(String.join(", ", subjects)).append("\n");
+        userBuilder.append("You MUST generate EXACTLY ").append(daysRemaining).append(" daily schedule entries in the \"plan\" array, one for each date:\n");
 
         java.time.LocalDate start = java.time.LocalDate.now().plusDays(1);
         StringBuilder datesList = new StringBuilder();
@@ -302,39 +291,49 @@ public class PromptManager {
         }
 
         userBuilder.append("\nGenerate daily study plan JSON with ALL ").append(daysRemaining)
-                .append(" dates (").append(datesList).append(") matching ")
-                .append("{\"examDate\": \"").append(examDateStr)
-                .append("\", \"daysRemaining\": ").append(daysRemaining)
-                .append(", \"availableHoursPerDay\": ").append(availableHoursPerDay)
-                .append(", \"plan\": [{\"date\": \"").append(start).append("\", \"tasks\": [{\"subject\": \"")
-                .append(subjects.get(0)).append("\", \"topic\": \"Core Concepts\", \"hours\": ").append(taskHours)
-                .append("}, {\"subject\": \"").append(subjects.size() > 1 ? subjects.get(1) : subjects.get(0))
-                .append("\", \"topic\": \"Applied Practice\", \"hours\": ").append(task2Hours)
-                .append("}]}]}. Generate a separate entry for every listed date with distinct topics. Output JSON only without markdown fences:");
+                .append(" dates (").append(datesList).append("). Each day must have 2 tasks with \"subject\" and a distinct, specific \"topic\". Output JSON only without markdown fences:");
 
         messages.add(new UserMessage(userBuilder.toString()));
-        return new Prompt(messages);
+        return new Prompt(messages, org.springframework.ai.ollama.api.OllamaOptions.create().withNumPredict(600));
     }
 
-    public Prompt buildSingleDayStudyPlanPrompt(java.time.LocalDate targetDate, List<String> subjects, double availableHoursPerDay) {
-        double taskHours = Math.round((availableHoursPerDay / 2.0) * 10.0) / 10.0;
-        double task2Hours = Math.round((availableHoursPerDay - taskHours) * 10.0) / 10.0;
+    private static final String[] STUDY_DAY_THEMES = {
+            "Core Fundamentals & Key Definitions",
+            "Architecture, Design & Implementation",
+            "Problem Solving & Practical Examples",
+            "Edge Cases, Complexity & Debugging",
+            "Comprehensive Revision & Self-Testing"
+    };
+
+    public Prompt buildSingleDayStudyPlanPrompt(java.time.LocalDate targetDate, List<String> subjects, double availableHoursPerDay, int dayIndex) {
+        return buildSingleDayStudyPlanPrompt(targetDate, subjects, availableHoursPerDay, dayIndex, null);
+    }
+
+    public Prompt buildSingleDayStudyPlanPrompt(java.time.LocalDate targetDate, List<String> subjects, double availableHoursPerDay, int dayIndex, Double previousAllocatedHours) {
         String subj1 = subjects.get(0);
         String subj2 = subjects.size() > 1 ? subjects.get(1) : subjects.get(0);
+        String theme = STUDY_DAY_THEMES[Math.max(0, dayIndex - 1) % STUDY_DAY_THEMES.length];
 
         String systemPrompt = String.format(
                 "You are an academic study planning coach. Output ONLY a valid JSON object for a single study day: " +
-                "{\"date\": \"%s\", \"tasks\": [{\"subject\": \"%s\", \"topic\": \"Specific Topic\", \"hours\": %.1f}, " +
-                "{\"subject\": \"%s\", \"topic\": \"Specific Topic\", \"hours\": %.1f}]}. " +
-                "Total hours MUST equal %.1f. Do not include markdown fences or extra text.",
-                targetDate, subj1, taskHours, subj2, task2Hours, availableHoursPerDay);
+                "{\"date\": \"%s\", \"tasks\": [{\"subject\": \"%s\", \"topic\": \"Specific Topic\"}, " +
+                "{\"subject\": \"%s\", \"topic\": \"Specific Topic\"}]}. " +
+                "Do not include markdown fences or extra text.",
+                targetDate, subj1, subj2);
 
         String userPrompt = String.format(
-                "Create a 1-day study schedule for %s covering %s (%.1f hours) and %s (%.1f hours). " +
-                "Choose distinct, specific academic topics. Output JSON only:",
-                targetDate, subj1, taskHours, subj2, task2Hours, availableHoursPerDay);
+                "Create Day %d (%s) study schedule focusing on '%s' with 2 tasks covering %s and %s. " +
+                "Provide concrete, distinct academic topic names. Output JSON only:",
+                dayIndex, targetDate, theme, subj1, subj2);
 
-        return new Prompt(List.of(new SystemMessage(systemPrompt), new UserMessage(userPrompt)));
+        org.springframework.ai.ollama.api.OllamaOptions options = org.springframework.ai.ollama.api.OllamaOptions.create()
+                .withNumPredict(140)
+                .withTemperature(0.2f);
+
+        return new Prompt(
+                List.of(new SystemMessage(systemPrompt), new UserMessage(userPrompt)),
+                options
+        );
     }
 
     private static final String FLASHCARDS_SYSTEM_PROMPT = """

@@ -22,5 +22,6 @@ public class TaskDto {
 
     @NotNull(message = "Task hours cannot be null.")
     @DecimalMin(value = "0.1", message = "Task hours must be greater than 0.")
-    private Double hours;
+    @Builder.Default
+    private Double hours = 1.0;
 }

@@ -386,19 +386,22 @@ export interface StudyPlanRequest {
   availableHoursPerDay: number;
 }
 
-export interface StudyPlanDay {
-  day: number;
-  date: string;
-  topics: string[];
+export interface StudyPlanTask {
+  subject: string;
+  topic: string;
   hours: number;
-  tasks: string[];
+}
+
+export interface DailyScheduleItem {
+  date: string;
+  tasks: StudyPlanTask[];
 }
 
 export interface StudyPlanResponse {
   examDate: string;
-  totalDays: number;
-  dailyPlan: StudyPlanDay[];
-  recommendations: string[];
+  daysRemaining: number;
+  availableHoursPerDay: number;
+  plan: DailyScheduleItem[];
 }
 
 // Week 12: AI Code Explainer Types

@@ -122,10 +122,17 @@ public class StudyPlanService {
             throw new ApiException("The AI study planner service is currently offline or unreachable. Please try again later.", HttpStatus.SERVICE_UNAVAILABLE);
         }
 
-        // Parse and validate raw JSON output into StudyPlanResponse DTO
-        StudyPlanResponse responsePlan = structuredParser.parseAndValidate(rawOutput, StudyPlanResponse.class);
+        // Parse and validate initial multi-day LLM output; fall back to bounded per-day recovery if parsing or hour-limit fails
+        StudyPlanResponse responsePlan = null;
+        try {
+            responsePlan = structuredParser.parseAndValidate(rawOutput, StudyPlanResponse.class);
+        } catch (Exception parseEx) {
+            log.warn("StudyPlanService: Initial multi-day parse failed ({}); falling back to bounded per-day generation", parseEx.getMessage());
+            responsePlan = new StudyPlanResponse();
+            responsePlan.setPlan(new ArrayList<>());
+        }
 
-        // Ensure the response contains the exact requested planningDays count (completing any missing days via LLM)
+        // Ensure exact requested planningDays count and enforce daily hour limit on every day via bounded recovery
         ensureRequestedPlanningDays(responsePlan, today, (int) planningDays, subjects, availableHours);
 
         // Populate deterministic backend calculated fields
@@ -133,15 +140,49 @@ public class StudyPlanService {
         responsePlan.setDaysRemaining(daysRemaining);
         responsePlan.setAvailableHoursPerDay(availableHours);
 
-        // Post-LLM Deterministic Business Rule Validation: Day count == planningDays & daily hours <= availableHoursPerDay
+        // Final deterministic validation: Day count == planningDays & daily hours <= availableHoursPerDay
         validateStudyPlanHours(responsePlan, availableHours, (int) planningDays);
 
         return responsePlan;
     }
 
+    private boolean hasValidTopics(DailyScheduleDto day) {
+        if (day == null || CollectionUtils.isEmpty(day.getTasks())) {
+            return false;
+        }
+        for (TaskDto task : day.getTasks()) {
+            if (task == null
+                    || task.getSubject() == null || task.getSubject().trim().isEmpty()
+                    || task.getTopic() == null || task.getTopic().trim().isEmpty()) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     /**
-     * Ensures the study plan contains exactly {@code planningDays} distinct daily schedules starting tomorrow.
-     * If the LLM omitted days, generates each missing day individually via the LLM without inventing hardcoded topics.
+     * Deterministically allocates the requested daily hours across the day's tasks
+     * in 0.1-hour increments so the sum never exceeds {@code availableHoursPerDay}.
+     */
+    private void allocateDailyHoursDeterministically(DailyScheduleDto day, double availableHoursPerDay) {
+        List<TaskDto> tasks = day.getTasks();
+        int totalTenths = Math.max(1, (int) Math.round(availableHoursPerDay * 10.0));
+        if (tasks.size() > totalTenths) {
+            tasks = new ArrayList<>(tasks.subList(0, totalTenths));
+            day.setTasks(tasks);
+        }
+        int count = tasks.size();
+        int baseTenths = totalTenths / count;
+        int remainderTenths = totalTenths % count;
+        for (int i = 0; i < count; i++) {
+            int taskTenths = baseTenths + (i < remainderTenths ? 1 : 0);
+            tasks.get(i).setHours(taskTenths / 10.0);
+        }
+    }
+
+    /**
+     * Ensures the study plan contains exactly {@code planningDays} valid daily schedules starting tomorrow.
+     * Allocates daily hours deterministically in Java and generates any missing days via bounded LLM calls.
      */
     private void ensureRequestedPlanningDays(StudyPlanResponse responsePlan,
                                              LocalDate today,
@@ -157,9 +198,10 @@ public class StudyPlanService {
         List<DailyScheduleDto> extras = new ArrayList<>();
         if (responsePlan != null && responsePlan.getPlan() != null) {
             for (DailyScheduleDto item : responsePlan.getPlan()) {
-                if (item == null || CollectionUtils.isEmpty(item.getTasks())) {
+                if (!hasValidTopics(item)) {
                     continue;
                 }
+                allocateDailyHoursDeterministically(item, availableHours);
                 if (item.getDate() != null && targetDates.contains(item.getDate()) && !byDate.containsKey(item.getDate())) {
                     byDate.put(item.getDate(), item);
                 } else {
@@ -168,6 +210,7 @@ public class StudyPlanService {
             }
         }
 
+        final int maxDayAttempts = 3;
         int extraIdx = 0;
         List<DailyScheduleDto> completed = new ArrayList<>();
         for (int i = 0; i < targetDates.size(); i++) {
@@ -178,22 +221,37 @@ public class StudyPlanService {
                 schedule.setDate(targetDate);
             }
             if (schedule == null) {
-                log.info("StudyPlanService: AI omitted day {} ({}); generating missing day via LLM", i + 1, targetDate);
+                log.info("StudyPlanService: Generating day {} ({}) via bounded per-day LLM recovery", i + 1, targetDate);
                 List<String> rotated = List.of(
                         subjects.get(i % subjects.size()),
                         subjects.get((i + 1) % subjects.size())
                 );
-                Prompt dayPrompt = promptManager.buildSingleDayStudyPlanPrompt(LocalDate.parse(targetDate), rotated, availableHours);
-                try {
-                    org.springframework.ai.chat.ChatResponse dayResp = chatClient.call(dayPrompt);
-                    String dayRaw = (dayResp != null && dayResp.getResult() != null && dayResp.getResult().getOutput() != null)
-                            ? dayResp.getResult().getOutput().getContent()
-                            : null;
-                    schedule = structuredParser.parseAndValidate(dayRaw, DailyScheduleDto.class);
-                    schedule.setDate(targetDate);
-                } catch (Exception ex) {
-                    log.error("Failed to generate missing study plan day {}: {}", targetDate, ex.getMessage());
-                    throw new ApiException("AI failed to generate a complete " + planningDays + "-day study plan (missing day " + targetDate + ").",
+                for (int attempt = 1; attempt <= maxDayAttempts; attempt++) {
+                    Prompt dayPrompt = promptManager.buildSingleDayStudyPlanPrompt(
+                            LocalDate.parse(targetDate), rotated, availableHours, i + 1, null);
+                    try {
+                        org.springframework.ai.chat.ChatResponse dayResp = chatClient.call(dayPrompt);
+                        String dayRaw = (dayResp != null && dayResp.getResult() != null && dayResp.getResult().getOutput() != null)
+                                ? dayResp.getResult().getOutput().getContent()
+                                : null;
+                        DailyScheduleDto candidate = structuredParser.parseAndValidate(dayRaw, DailyScheduleDto.class);
+                        if (hasValidTopics(candidate)) {
+                            candidate.setDate(targetDate);
+                            allocateDailyHoursDeterministically(candidate, availableHours);
+                            schedule = candidate;
+                            log.info("StudyPlanService: Date {} attempt {}/{} succeeded (allocated={}h)",
+                                    targetDate, attempt, maxDayAttempts, availableHours);
+                            break;
+                        }
+                        log.warn("StudyPlanService: Date {} attempt {}/{} returned missing/blank topics; retrying",
+                                targetDate, attempt, maxDayAttempts);
+                    } catch (Exception ex) {
+                        log.warn("StudyPlanService: Date {} attempt {}/{} failed ({}); retrying",
+                                targetDate, attempt, maxDayAttempts, ex.getMessage());
+                    }
+                }
+                if (schedule == null) {
+                    throw new ApiException("AI failed to generate valid study topics for day " + targetDate + ".",
                             HttpStatus.INTERNAL_SERVER_ERROR);
                 }
             }

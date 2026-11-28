@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   generateStudyPlan,
   getStudentEnrolledSubjects,
@@ -7,6 +7,7 @@ import {
   deleteStudyPlan
 } from '../../api/lmsApi';
 import { StudyPlanResponse, EnrolledSubjectDTO, StudentStudyPlanDTO } from '../../types/lms';
+import { useAiTask } from '../../context/AiTaskContext';
 import {
   Calendar,
   Clock,
@@ -15,7 +16,6 @@ import {
   Loader2,
   CheckCircle2,
   AlertCircle,
-  Award,
   ListTodo,
   Printer,
   Plus,
@@ -24,15 +24,28 @@ import {
   Trash2
 } from 'lucide-react';
 
+const formatLocalDate = (date: Date): string => {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+};
+
+const getTomorrowLocalDate = (): string => {
+  const d = new Date();
+  d.setDate(d.getDate() + 1);
+  return formatLocalDate(d);
+};
+
 export const StudentStudyPlannerPage: React.FC = () => {
   const [enrolledSubjects, setEnrolledSubjects] = useState<EnrolledSubjectDTO[]>([]);
   const [selectedSubjects, setSelectedSubjects] = useState<string[]>([]);
   const [customSubjectInput, setCustomSubjectInput] = useState<string>('');
   const [examDate, setExamDate] = useState<string>(() => {
-    // Default to 14 days in future
+    // Default to 14 days in future (local date)
     const d = new Date();
     d.setDate(d.getDate() + 14);
-    return d.toISOString().split('T')[0];
+    return formatLocalDate(d);
   });
   const [hoursPerDay, setHoursPerDay] = useState<number>(4);
 
@@ -40,9 +53,16 @@ export const StudentStudyPlannerPage: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [planResult, setPlanResult] = useState<StudyPlanResponse | null>(null);
 
+  // Global non-blocking AI task hook
+  const { startTask, getTask } = useAiTask();
+  const planTask = getTask('PLAN');
+  const lastSyncedTaskIdRef = useRef<string | null>(null);
+  const roadmapRef = useRef<HTMLDivElement | null>(null);
+
   // PostgreSQL Persistence State (EXT-05)
   const [savedPlans, setSavedPlans] = useState<StudentStudyPlanDTO[]>([]);
   const [loadingPlans, setLoadingPlans] = useState<boolean>(false);
+  const [activeSavedPlanId, setActiveSavedPlanId] = useState<string | null>(null);
 
   const fetchSavedPlans = async () => {
     setLoadingPlans(true);
@@ -58,14 +78,24 @@ export const StudentStudyPlannerPage: React.FC = () => {
 
   const handleLoadSavedPlan = (plan: StudentStudyPlanDTO) => {
     try {
-      const parsed: StudyPlanResponse = JSON.parse(plan.planJson);
-      setPlanResult(parsed);
+      const raw = JSON.parse(plan.planJson);
+      const normalized: StudyPlanResponse = {
+        examDate: raw.examDate || plan.examDate || examDate,
+        daysRemaining: raw.daysRemaining ?? raw.totalDays ?? (raw.plan?.length || 0),
+        availableHoursPerDay: raw.availableHoursPerDay ?? plan.dailyHours ?? hoursPerDay,
+        plan: Array.isArray(raw.plan) ? raw.plan : [],
+      };
+      setPlanResult(normalized);
+      setActiveSavedPlanId(plan.id);
       if (plan.examDate) setExamDate(plan.examDate);
       if (plan.dailyHours) setHoursPerDay(plan.dailyHours);
       if (plan.subjects) {
-        setSelectedSubjects(plan.subjects.split(',').map((s) => s.trim()));
+        setSelectedSubjects(plan.subjects.split(',').map((s) => s.trim()).filter(Boolean));
       }
       setError(null);
+      setTimeout(() => {
+        roadmapRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 50);
     } catch {
       setError('Failed to parse saved plan content.');
     }
@@ -80,6 +110,28 @@ export const StudentStudyPlannerPage: React.FC = () => {
       console.warn('Failed to delete study plan:', err);
     }
   };
+
+  // Synchronize with background AI task across route navigation (once per completed task ID)
+  useEffect(() => {
+    if (!planTask) return;
+    if (planTask.status === 'running') {
+      setLoading(true);
+    } else if (planTask.status === 'completed') {
+      setLoading(false);
+      if (planTask.result && lastSyncedTaskIdRef.current !== planTask.id) {
+        lastSyncedTaskIdRef.current = planTask.id;
+        setPlanResult(planTask.result);
+        setActiveSavedPlanId(null);
+        fetchSavedPlans();
+      }
+    } else if (planTask.status === 'failed') {
+      setLoading(false);
+      if (planTask.error && lastSyncedTaskIdRef.current !== planTask.id) {
+        lastSyncedTaskIdRef.current = planTask.id;
+        setError(planTask.error);
+      }
+    }
+  }, [planTask]);
 
   // Fetch student enrolled subjects & saved plans on mount
   useEffect(() => {
@@ -127,12 +179,9 @@ export const StudentStudyPlannerPage: React.FC = () => {
       return;
     }
 
-    // Validate exam date
-    const target = new Date(examDate);
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-
-    if (target <= today) {
+    // Validate exam date using local YYYY-MM-DD comparison
+    const todayStr = formatLocalDate(new Date());
+    if (!examDate || examDate <= todayStr) {
       setError('Target exam date must be at least tomorrow.');
       return;
     }
@@ -140,27 +189,42 @@ export const StudentStudyPlannerPage: React.FC = () => {
     setLoading(true);
     setError(null);
 
+    const targetExamDate = examDate;
+    const targetHours = hoursPerDay;
+    const targetSubjects = [...selectedSubjects];
+
     try {
-      const response = await generateStudyPlan({
-        examDate,
-        subjects: selectedSubjects,
-        availableHoursPerDay: hoursPerDay,
-      });
+      const response = await startTask<StudyPlanResponse>(
+        'PLAN',
+        `Study Plan (${targetExamDate})`,
+        '/student/study-plan',
+        async () => {
+          const generated = await generateStudyPlan({
+            examDate: targetExamDate,
+            subjects: targetSubjects,
+            availableHoursPerDay: targetHours,
+          });
+
+          // Persist to PostgreSQL database even if user navigated away during generation
+          try {
+            await saveStudyPlan({
+              title: `Exam Revision (${targetExamDate})`,
+              examDate: targetExamDate,
+              dailyHours: targetHours,
+              subjects: targetSubjects.join(', '),
+              planJson: JSON.stringify(generated),
+            });
+          } catch (saveErr) {
+            console.warn('Could not persist study plan:', saveErr);
+          }
+
+          return generated;
+        },
+        `${targetSubjects.length} subject(s) • ${targetHours} hrs/day`
+      );
 
       setPlanResult(response);
-
-      // Persist to PostgreSQL database (EXT-05)
-      saveStudyPlan({
-        title: `Exam Revision (${examDate})`,
-        examDate,
-        dailyHours: hoursPerDay,
-        subjects: selectedSubjects.join(', '),
-        planJson: JSON.stringify(response),
-      })
-        .then((saved) => {
-          setSavedPlans((prev) => [saved, ...prev]);
-        })
-        .catch((e) => console.warn('Could not persist study plan:', e));
+      fetchSavedPlans();
     } catch (err: any) {
       console.error('Study plan generation error:', err);
       setError(
@@ -221,7 +285,7 @@ export const StudentStudyPlannerPage: React.FC = () => {
               type="date"
               value={examDate}
               onChange={(e) => setExamDate(e.target.value)}
-              min={new Date(Date.now() + 86400000).toISOString().split('T')[0]}
+              min={getTomorrowLocalDate()}
               className="w-full bg-slate-950 border border-slate-800 focus:border-emerald-500 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm text-slate-100 focus:outline-none"
             />
             <p className="text-[11px] text-slate-400">
@@ -354,19 +418,20 @@ export const StudentStudyPlannerPage: React.FC = () => {
 
       {/* Generated Plan Agenda Timeline */}
       {planResult && (
-        <div className="space-y-6 pt-2">
+        <div ref={roadmapRef} className="space-y-6 pt-2">
           {/* Summary Overview Banner */}
           <div className="bg-gradient-to-r from-slate-900 to-emerald-950/50 border border-emerald-500/30 p-5 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
               <h3 className="text-base font-bold text-white">Your Personalized Study Roadmap</h3>
               <p className="text-xs text-slate-300 mt-0.5">
-                Target Exam Date: <strong className="text-emerald-400">{planResult.examDate}</strong> • Total Roadmap Duration:{' '}
-                <strong className="text-emerald-400">{planResult.totalDays} Days</strong>
+                Target Exam Date: <strong className="text-emerald-400">{planResult.examDate}</strong> • Days Until Exam:{' '}
+                <strong className="text-emerald-400">{planResult.daysRemaining} Days</strong> • Daily Limit:{' '}
+                <strong className="text-emerald-400">{planResult.availableHoursPerDay} hrs/day</strong>
               </p>
             </div>
             <div className="flex items-center gap-3">
               <span className="px-3 py-1 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-xs font-semibold">
-                {planResult.dailyPlan?.length || 0} Scheduled Sessions
+                {planResult.plan?.length || 0} Scheduled Days
               </span>
             </div>
           </div>
@@ -377,77 +442,82 @@ export const StudentStudyPlannerPage: React.FC = () => {
               <ListTodo className="w-4 h-4 text-emerald-400" /> Daily Breakdown & Action Checklist
             </h4>
 
-            {planResult.dailyPlan && planResult.dailyPlan.length > 0 ? (
-              planResult.dailyPlan.map((dayItem) => (
-                <div
-                  key={dayItem.day}
-                  className="bg-slate-900/60 border border-slate-800 hover:border-slate-700/80 rounded-2xl p-4 sm:p-5 transition space-y-3"
-                >
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-slate-800">
-                    <div className="flex items-center gap-2.5">
-                      <span className="w-7 h-7 rounded-lg bg-emerald-500/20 text-emerald-400 font-black text-xs flex items-center justify-center border border-emerald-500/30">
-                        D{dayItem.day}
-                      </span>
-                      <div>
-                        <h5 className="text-sm font-bold text-white">Day {dayItem.day} Agenda</h5>
-                        {dayItem.date && <p className="text-[11px] text-slate-400">{dayItem.date}</p>}
-                      </div>
-                    </div>
+            {planResult.plan && planResult.plan.length > 0 ? (
+              planResult.plan.map((dayItem, idx) => {
+                const dayNumber = idx + 1;
+                const totalDayHours = (dayItem.tasks || []).reduce(
+                  (sum, t) => sum + (Number(t.hours) || 0),
+                  0
+                );
+                const uniqueSubjects = Array.from(
+                  new Set((dayItem.tasks || []).map((t) => t.subject).filter(Boolean))
+                );
 
-                    <span className="text-xs font-semibold text-emerald-400 bg-emerald-950/60 border border-emerald-800/40 px-2.5 py-1 rounded-lg self-start sm:self-auto flex items-center gap-1">
-                      <Clock className="w-3.5 h-3.5" /> {dayItem.hours} Hours
-                    </span>
-                  </div>
-
-                  {/* Topics Covered */}
-                  {dayItem.topics && dayItem.topics.length > 0 && (
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-[11px] font-semibold text-slate-400 mr-1">Topics:</span>
-                      {dayItem.topics.map((t, tIdx) => (
-                        <span
-                          key={tIdx}
-                          className="px-2.5 py-0.5 rounded-md bg-indigo-950/60 border border-indigo-700/40 text-[11px] font-medium text-indigo-200"
-                        >
-                          {t}
+                return (
+                  <div
+                    key={dayItem.date || idx}
+                    className="bg-slate-900/60 border border-slate-800 hover:border-slate-700/80 rounded-2xl p-4 sm:p-5 transition space-y-3"
+                  >
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-slate-800">
+                      <div className="flex items-center gap-2.5">
+                        <span className="w-7 h-7 rounded-lg bg-emerald-500/20 text-emerald-400 font-black text-xs flex items-center justify-center border border-emerald-500/30">
+                          D{dayNumber}
                         </span>
-                      ))}
-                    </div>
-                  )}
-
-                  {/* Tasks Checklist */}
-                  {dayItem.tasks && dayItem.tasks.length > 0 && (
-                    <div className="space-y-1.5 pt-1">
-                      {dayItem.tasks.map((task, kIdx) => (
-                        <div key={kIdx} className="flex items-start gap-2 text-xs text-slate-200">
-                          <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-                          <span className="leading-relaxed">{task}</span>
+                        <div>
+                          <h5 className="text-sm font-bold text-white">Day {dayNumber} Agenda</h5>
+                          {dayItem.date && <p className="text-[11px] text-slate-400">{dayItem.date}</p>}
                         </div>
-                      ))}
+                      </div>
+
+                      <span className="text-xs font-semibold text-emerald-400 bg-emerald-950/60 border border-emerald-800/40 px-2.5 py-1 rounded-lg self-start sm:self-auto flex items-center gap-1">
+                        <Clock className="w-3.5 h-3.5" /> {Number(totalDayHours.toFixed(1))} Hours
+                      </span>
                     </div>
-                  )}
-                </div>
-              ))
+
+                    {/* Subjects Covered */}
+                    {uniqueSubjects.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[11px] font-semibold text-slate-400 mr-1">Subjects:</span>
+                        {uniqueSubjects.map((subj, sIdx) => (
+                          <span
+                            key={sIdx}
+                            className="px-2.5 py-0.5 rounded-md bg-indigo-950/60 border border-indigo-700/40 text-[11px] font-medium text-indigo-200"
+                          >
+                            {subj}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Tasks Checklist */}
+                    {dayItem.tasks && dayItem.tasks.length > 0 && (
+                      <div className="space-y-2 pt-1">
+                        {dayItem.tasks.map((task, kIdx) => (
+                          <div
+                            key={kIdx}
+                            className="flex items-start justify-between gap-3 text-xs text-slate-200 bg-slate-950/50 border border-slate-800/70 rounded-xl px-3 py-2"
+                          >
+                            <div className="flex items-start gap-2">
+                              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                              <div>
+                                <span className="font-semibold text-emerald-300">{task.subject}: </span>
+                                <span className="leading-relaxed text-slate-200">{task.topic}</span>
+                              </div>
+                            </div>
+                            <span className="text-[11px] font-mono text-indigo-300 shrink-0">
+                              {task.hours}h
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })
             ) : (
               <p className="text-xs text-slate-500 italic">No daily items generated.</p>
             )}
           </div>
-
-          {/* Recommendations Card */}
-          {planResult.recommendations && planResult.recommendations.length > 0 && (
-            <div className="bg-slate-900/60 border border-indigo-500/30 rounded-2xl p-5 space-y-3">
-              <h4 className="text-xs font-bold text-indigo-300 flex items-center gap-1.5 uppercase tracking-wider">
-                <Award className="w-4 h-4 text-indigo-400" /> AI Pedagogical Advice & Retention Tips
-              </h4>
-              <ul className="space-y-2">
-                {planResult.recommendations.map((rec, rIdx) => (
-                  <li key={rIdx} className="text-xs text-slate-200 flex items-start gap-2">
-                    <span className="w-1.5 h-1.5 rounded-full bg-indigo-400 mt-1.5 shrink-0" />
-                    <span>{rec}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
         </div>
       )}
 
@@ -474,37 +544,65 @@ export const StudentStudyPlannerPage: React.FC = () => {
           </p>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3 max-h-80 overflow-y-auto">
-            {savedPlans.map((sp) => (
-              <div
-                key={sp.id}
-                onClick={() => handleLoadSavedPlan(sp)}
-                className="p-4 rounded-xl bg-slate-950/80 border border-slate-800/80 hover:border-emerald-500/40 cursor-pointer space-y-2 transition-all group"
-              >
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-white group-hover:text-emerald-300">
-                    {sp.title || 'Revision Plan'}
-                  </span>
-                  <button
-                    onClick={(e) => handleDeleteSavedPlan(sp.id, e)}
-                    className="p-1 rounded-lg text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 transition-colors opacity-0 group-hover:opacity-100"
-                    title="Delete saved plan"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+            {savedPlans.map((sp) => {
+              const isSelected = activeSavedPlanId === sp.id;
+              return (
+                <div
+                  key={sp.id}
+                  onClick={() => handleLoadSavedPlan(sp)}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      handleLoadSavedPlan(sp);
+                    }
+                  }}
+                  className={`p-4 rounded-xl bg-slate-950/80 border cursor-pointer space-y-2 transition-all group ${
+                    isSelected
+                      ? 'border-emerald-500 ring-1 ring-emerald-500/40'
+                      : 'border-slate-800/80 hover:border-emerald-500/40'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-white group-hover:text-emerald-300">
+                      {sp.title || 'Revision Plan'}
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleLoadSavedPlan(sp);
+                        }}
+                        className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/25 transition-colors"
+                      >
+                        {isSelected ? 'Opened' : 'Open Plan'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => handleDeleteSavedPlan(sp.id, e)}
+                        className="p-1 rounded-lg text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 transition-colors"
+                        title="Delete saved plan"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-3 text-[11px] text-slate-400">
+                    <span className="flex items-center gap-1">
+                      <Calendar className="w-3 h-3 text-emerald-400" /> Exam: {sp.examDate}
+                    </span>
+                    <span className="flex items-center gap-1">
+                      <Clock className="w-3 h-3 text-indigo-400" /> {sp.dailyHours} hrs/day
+                    </span>
+                  </div>
+                  {sp.subjects && (
+                    <p className="text-[10px] text-slate-500 line-clamp-1">Subjects: {sp.subjects}</p>
+                  )}
                 </div>
-                <div className="flex items-center gap-3 text-[11px] text-slate-400">
-                  <span className="flex items-center gap-1">
-                    <Calendar className="w-3 h-3 text-emerald-400" /> Exam: {sp.examDate}
-                  </span>
-                  <span className="flex items-center gap-1">
-                    <Clock className="w-3 h-3 text-indigo-400" /> {sp.dailyHours} hrs/day
-                  </span>
-                </div>
-                {sp.subjects && (
-                  <p className="text-[10px] text-slate-500 line-clamp-1">Subjects: {sp.subjects}</p>
-                )}
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>
