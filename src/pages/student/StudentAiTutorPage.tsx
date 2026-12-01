@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { sendAiChat, getAiChatHistory, getStudentEnrolledSubjects } from '../../api/lmsApi';
-import { AiChatMessage, EnrolledSubjectDTO } from '../../types/lms';
+import { AiChatMessage, AiChatHistoryDTO, EnrolledSubjectDTO } from '../../types/lms';
+import { useAiTask } from '../../context/AiTaskContext';
 import {
   Bot,
   User,
@@ -10,11 +11,74 @@ import {
   Sparkles,
   BookOpen,
   AlertCircle,
-  PlusCircle
+  PlusCircle,
+  History,
+  MessageSquare
 } from 'lucide-react';
+
+interface ConversationSummary {
+  conversationId: string;
+  title: string;
+  updatedAt: string;
+  turns: AiChatHistoryDTO[];
+}
+
+const buildMessageListFromTurns = (turns: AiChatHistoryDTO[]): AiChatMessage[] => {
+  const sorted = [...turns].sort(
+    (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
+  );
+  const list: AiChatMessage[] = [];
+  for (const item of sorted) {
+    const timeLabel = new Date(item.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    if (item.userMessage) {
+      list.push({
+        id: `${item.id}_u`,
+        role: 'user',
+        content: item.userMessage,
+        timestamp: timeLabel,
+      });
+    }
+    if (item.aiResponse) {
+      list.push({
+        id: `${item.id}_a`,
+        role: 'assistant',
+        content: item.aiResponse,
+        timestamp: timeLabel,
+      });
+    }
+  }
+  return list;
+};
+
+const groupConversations = (history: AiChatHistoryDTO[]): ConversationSummary[] => {
+  const byId = new Map<string, AiChatHistoryDTO[]>();
+  for (const item of history) {
+    if (!item.conversationId || item.conversationId.startsWith('rag:')) continue;
+    const list = byId.get(item.conversationId) || [];
+    list.push(item);
+    byId.set(item.conversationId, list);
+  }
+  const summaries: ConversationSummary[] = [];
+  byId.forEach((turns, convId) => {
+    const asc = [...turns].sort(
+      (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
+    );
+    const latest = asc[asc.length - 1];
+    summaries.push({
+      conversationId: convId,
+      title: asc[0]?.userMessage || 'Tutoring Session',
+      updatedAt: latest?.createdAt || '',
+      turns: asc,
+    });
+  });
+  return summaries.sort(
+    (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
+  );
+};
 
 export const StudentAiTutorPage: React.FC = () => {
   const [messages, setMessages] = useState<AiChatMessage[]>([]);
+  const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [inputMessage, setInputMessage] = useState('');
   const [conversationId, setConversationId] = useState<string>(() => 'conv_' + Date.now());
   const [loading, setLoading] = useState<boolean>(false);
@@ -22,6 +86,10 @@ export const StudentAiTutorPage: React.FC = () => {
   const [enrolledSubjects, setEnrolledSubjects] = useState<EnrolledSubjectDTO[]>([]);
   const [selectedSubject, setSelectedSubject] = useState<string>('');
   const messagesEndRef = useRef<HTMLDivElement>(null);
+
+  const { startTask, getTask } = useAiTask();
+  const tutorTask = getTask('TUTOR');
+  const lastSyncedTaskIdRef = useRef<string | null>(null);
 
   // Suggested quick prompts
   const suggestedPrompts = [
@@ -40,6 +108,36 @@ export const StudentAiTutorPage: React.FC = () => {
     scrollToBottom();
   }, [messages, loading]);
 
+  const refreshConversations = async (preferredConvId?: string) => {
+    try {
+      const history = await getAiChatHistory();
+      const grouped = groupConversations(history || []);
+      setConversations(grouped);
+      if (grouped.length > 0) {
+        const target = preferredConvId
+          ? grouped.find((c) => c.conversationId === preferredConvId)
+          : grouped[0];
+        if (target) {
+          setConversationId(target.conversationId);
+          setMessages(buildMessageListFromTurns(target.turns));
+          return;
+        }
+      }
+      if (!preferredConvId) {
+        setMessages([
+          {
+            id: 'welcome',
+            role: 'assistant',
+            content: '👋 Hello! I am your AI Academic Tutor powered by LearnPulse. Ask me anything about your course concepts, algorithms, code logic, or exam preparation!',
+            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          },
+        ]);
+      }
+    } catch (e) {
+      console.warn('Could not fetch prior chat history:', e);
+    }
+  };
+
   // Load enrolled subjects and chat history on initial mount
   useEffect(() => {
     const fetchInitialData = async () => {
@@ -53,51 +151,49 @@ export const StudentAiTutorPage: React.FC = () => {
         console.warn('Could not load enrolled subjects:', e);
       }
 
-      try {
-        const history = await getAiChatHistory();
-        if (history && history.length > 0) {
-          const formattedHistory: AiChatMessage[] = history.map((item) => ({
-            id: item.id,
-            role: item.role === 'ASSISTANT' ? 'assistant' : 'user',
-            content: item.content,
-            timestamp: new Date(item.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-          }));
-          setMessages(formattedHistory);
-        } else {
-          // Default welcome message
-          setMessages([
-            {
-              id: 'welcome',
-              role: 'assistant',
-              content: '👋 Hello! I am your AI Academic Tutor powered by LearnPulse. Ask me anything about your course concepts, algorithms, code logic, or exam preparation!',
-              timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-            },
-          ]);
-        }
-      } catch (e) {
-        console.warn('Could not fetch prior chat history:', e);
-        setMessages([
-          {
-            id: 'welcome',
-            role: 'assistant',
-            content: '👋 Hello! I am your AI Academic Tutor powered by LearnPulse. Ask me anything about your course concepts, algorithms, code logic, or exam preparation!',
-            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-          },
-        ]);
-      }
+      await refreshConversations();
     };
 
     fetchInitialData();
   }, []);
 
+  // Synchronize with background AI Tutor task across navigation
+  useEffect(() => {
+    if (!tutorTask) return;
+    if (tutorTask.status === 'running') {
+      setLoading(true);
+    } else if (tutorTask.status === 'completed') {
+      setLoading(false);
+      if (tutorTask.result && lastSyncedTaskIdRef.current !== tutorTask.id) {
+        lastSyncedTaskIdRef.current = tutorTask.id;
+        const convId = tutorTask.result.conversationId;
+        refreshConversations(convId);
+      }
+    } else if (tutorTask.status === 'failed') {
+      setLoading(false);
+      if (tutorTask.error && lastSyncedTaskIdRef.current !== tutorTask.id) {
+        lastSyncedTaskIdRef.current = tutorTask.id;
+        setError(tutorTask.error);
+      }
+    }
+  }, [tutorTask]);
+
+  const handleSelectConversation = (conv: ConversationSummary) => {
+    setConversationId(conv.conversationId);
+    setMessages(buildMessageListFromTurns(conv.turns));
+    setError(null);
+  };
+
   const handleSendMessage = async (customText?: string) => {
     const textToSend = customText || inputMessage;
     if (!textToSend.trim() || loading) return;
 
+    const trimmedText = textToSend.trim();
+    const activeConvId = conversationId;
     const userMsg: AiChatMessage = {
       id: 'msg_' + Date.now(),
       role: 'user',
-      content: textToSend.trim(),
+      content: trimmedText,
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     };
 
@@ -107,10 +203,12 @@ export const StudentAiTutorPage: React.FC = () => {
     setLoading(true);
 
     try {
-      const response = await sendAiChat(
-        textToSend.trim(),
-        conversationId,
-        selectedSubject || undefined
+      const response = await startTask(
+        'TUTOR',
+        `AI Tutor: ${trimmedText.slice(0, 40)}${trimmedText.length > 40 ? '...' : ''}`,
+        '/student/tutor',
+        () => sendAiChat(trimmedText, activeConvId, selectedSubject || undefined),
+        selectedSubject || 'Academic Tutor'
       );
 
       const aiMsg: AiChatMessage = {
@@ -121,6 +219,7 @@ export const StudentAiTutorPage: React.FC = () => {
       };
 
       setMessages((prev) => [...prev, aiMsg]);
+      refreshConversations(response.conversationId || activeConvId);
     } catch (err: any) {
       console.error('AI Tutor chat error:', err);
       const errorMsg =
@@ -313,8 +412,52 @@ export const StudentAiTutorPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Main Conversation Container */}
-      <div className="bg-slate-900/40 border border-slate-800 rounded-2xl flex flex-col h-[650px] overflow-hidden shadow-xl">
+      {/* Chat History Sidebar + Main Conversation Container */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <div className="lg:col-span-4 bg-slate-900/40 border border-slate-800 rounded-2xl p-4 flex flex-col max-h-[650px]">
+          <div className="flex items-center justify-between mb-3 pb-2 border-b border-slate-800">
+            <h2 className="text-xs font-bold uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
+              <History className="w-3.5 h-3.5 text-indigo-400" />
+              Chat History ({conversations.length})
+            </h2>
+          </div>
+          {conversations.length === 0 ? (
+            <p className="text-xs text-slate-500 italic py-4">
+              No saved conversations yet. Send a message to start!
+            </p>
+          ) : (
+            <div className="space-y-2 overflow-y-auto pr-1 flex-1">
+              {conversations.map((conv) => {
+                const isActive = conv.conversationId === conversationId;
+                return (
+                  <button
+                    key={conv.conversationId}
+                    type="button"
+                    onClick={() => handleSelectConversation(conv)}
+                    className={`w-full text-left p-3 rounded-xl border transition ${
+                      isActive
+                        ? 'bg-indigo-600/20 border-indigo-500/60 text-white'
+                        : 'bg-slate-950/60 border-slate-800/80 hover:border-slate-700 text-slate-300'
+                    }`}
+                  >
+                    <div className="flex items-start gap-2">
+                      <MessageSquare className="w-3.5 h-3.5 text-indigo-400 shrink-0 mt-0.5" />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-medium line-clamp-2">{conv.title}</p>
+                        <div className="flex items-center justify-between text-[10px] text-slate-500 mt-1">
+                          <span>{conv.turns.length} turn{conv.turns.length === 1 ? '' : 's'}</span>
+                          <span>{conv.updatedAt ? new Date(conv.updatedAt).toLocaleDateString() : ''}</span>
+                        </div>
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        <div className="lg:col-span-8 bg-slate-900/40 border border-slate-800 rounded-2xl flex flex-col h-[650px] overflow-hidden shadow-xl">
         {/* Messages Scroll Area */}
         <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4">
           {messages.map((msg) => (
@@ -439,6 +582,7 @@ export const StudentAiTutorPage: React.FC = () => {
             {loading ? <Loader2 className="w-5 h-5 animate-spin" /> : <Send className="w-5 h-5" />}
           </button>
         </div>
+      </div>
       </div>
     </div>
   );

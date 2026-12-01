@@ -1,6 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { explainCode, getCodeExplanations, saveCodeExplanation } from '../../api/lmsApi';
 import { CodeExplainerResponse, CodeExplanationRecordDTO } from '../../types/lms';
+import { useAiTask } from '../../context/AiTaskContext';
 import {
   Code,
   Terminal,
@@ -76,6 +77,10 @@ export const StudentCodeExplainerPage: React.FC = () => {
   const [history, setHistory] = useState<CodeExplanationRecordDTO[]>([]);
   const [loadingHistory, setLoadingHistory] = useState<boolean>(false);
 
+  const { startTask, getTask } = useAiTask();
+  const codeTask = getTask('CODE');
+  const lastSyncedTaskIdRef = useRef<string | null>(null);
+
   const fetchHistory = async () => {
     setLoadingHistory(true);
     try {
@@ -91,6 +96,27 @@ export const StudentCodeExplainerPage: React.FC = () => {
   useEffect(() => {
     fetchHistory();
   }, []);
+
+  // Synchronize with background AI Code Explainer task across route navigation
+  useEffect(() => {
+    if (!codeTask) return;
+    if (codeTask.status === 'running') {
+      setLoading(true);
+    } else if (codeTask.status === 'completed') {
+      setLoading(false);
+      if (codeTask.result && lastSyncedTaskIdRef.current !== codeTask.id) {
+        lastSyncedTaskIdRef.current = codeTask.id;
+        setExplanation(codeTask.result);
+        fetchHistory();
+      }
+    } else if (codeTask.status === 'failed') {
+      setLoading(false);
+      if (codeTask.error && lastSyncedTaskIdRef.current !== codeTask.id) {
+        lastSyncedTaskIdRef.current = codeTask.id;
+        setError(codeTask.error);
+      }
+    }
+  }, [codeTask]);
 
   const handleLoadFromHistory = (rec: CodeExplanationRecordDTO) => {
     setCode(rec.codeSnippet);
@@ -135,27 +161,38 @@ export const StudentCodeExplainerPage: React.FC = () => {
     setLoading(true);
     setError(null);
 
+    const targetCode = code.trim();
+    const targetLang = language || 'code';
+
     try {
-      const response = await explainCode({
-        code: code.trim(),
-        language: language || undefined,
-      });
+      const response = await startTask<CodeExplainerResponse>(
+        'CODE',
+        `Code Explainer (${targetLang})`,
+        '/student/code-explainer',
+        async () => {
+          const res = await explainCode({
+            code: targetCode,
+            language: language || undefined,
+          });
+          try {
+            await saveCodeExplanation({
+              language: targetLang,
+              codeSnippet: targetCode,
+              summary: res.purpose || 'Code analysis',
+              timeComplexity: res.timeComplexity || 'O(N)',
+              spaceComplexity: res.spaceComplexity || 'O(1)',
+              explanationJson: JSON.stringify(res),
+            });
+          } catch (saveErr) {
+            console.warn('Could not persist code explanation:', saveErr);
+          }
+          return res;
+        },
+        `${targetCode.length} chars`
+      );
 
       setExplanation(response);
-
-      // Persist to PostgreSQL database (EXT-04)
-      saveCodeExplanation({
-        language: language || 'code',
-        codeSnippet: code.trim(),
-        summary: response.purpose || 'Code analysis',
-        timeComplexity: response.timeComplexity || 'O(N)',
-        spaceComplexity: response.spaceComplexity || 'O(1)',
-        explanationJson: JSON.stringify(response),
-      })
-        .then((saved) => {
-          setHistory((prev) => [saved, ...prev]);
-        })
-        .catch((err) => console.warn('Could not persist code explanation:', err));
+      fetchHistory();
     } catch (err: any) {
       console.error('Code explanation error:', err);
       setError(

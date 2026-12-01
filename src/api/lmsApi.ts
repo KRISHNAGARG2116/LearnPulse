@@ -24,6 +24,7 @@ import {
   RagSourceDTO,
   SummarizeContentRequest,
   SummarizeResponse,
+  SavedSummaryDTO,
   CodeExplainerRequest,
   CodeExplainerResponse,
   StudyPlanRequest,
@@ -307,10 +308,22 @@ export const askDocumentRag = async (documentId: string, question: string): Prom
   return res.data.data;
 };
 
+export const getDocumentRagHistory = async (documentId: string): Promise<AiChatHistoryDTO[]> => {
+  const res = await apiClient.get<ApiResponse<AiChatHistoryDTO[]>>('/ai/ask-document/history', {
+    params: { documentId },
+  });
+  return res.data.data || [];
+};
+
 // Week 12: Supplemental AI Learning APIs
 export const summarizeContent = async (data: SummarizeContentRequest): Promise<SummarizeResponse> => {
   const res = await apiClient.post<ApiResponse<SummarizeResponse>>('/ai/summarize', data);
   return res.data.data;
+};
+
+export const getSummaryHistory = async (params?: { documentId?: string; chapterId?: string }): Promise<SavedSummaryDTO[]> => {
+  const res = await apiClient.get<ApiResponse<SavedSummaryDTO[]>>('/ai/summarize/history', { params });
+  return res.data.data || [];
 };
 
 export const explainCode = async (data: CodeExplainerRequest): Promise<CodeExplainerResponse> => {

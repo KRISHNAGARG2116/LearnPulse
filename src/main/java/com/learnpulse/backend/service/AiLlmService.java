@@ -189,6 +189,11 @@ public class AiLlmService {
 
         List<AiChatHistoryDTO> dtoList = new ArrayList<>();
         for (AiChatHistory h : historyList) {
+            if (!StringUtils.hasText(conversationId)
+                    && h.getConversationId() != null
+                    && (h.getConversationId().startsWith("rag:") || h.getConversationId().startsWith("summary:"))) {
+                continue;
+            }
             dtoList.add(AiChatHistoryDTO.builder()
                     .id(h.getId())
                     .conversationId(h.getConversationId())

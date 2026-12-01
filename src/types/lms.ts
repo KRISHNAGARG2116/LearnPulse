@@ -332,8 +332,9 @@ export interface AiChatMessage {
 
 export interface AiChatHistoryDTO {
   id: string;
-  role: string;
-  content: string;
+  conversationId: string;
+  userMessage: string;
+  aiResponse: string;
   createdAt: string;
 }
 
@@ -432,12 +433,26 @@ export interface CodeExplainerResponse {
 export interface SummarizeContentRequest {
   content: string;
   maxLength?: number;
+  documentId?: string;
+  chapterId?: string;
+  title?: string;
 }
 
 export interface SummarizeResponse {
   summary: string;
   keyTakeaways?: string[];
   keywords?: string[];
+}
+
+export interface SavedSummaryDTO {
+  id: string;
+  documentId?: string | null;
+  chapterId?: string | null;
+  title: string;
+  summary: string;
+  keyTakeaways?: string[];
+  keywords?: string[];
+  createdAt: string;
 }
 
 // Week 13: Admin Governance & Analytics Types

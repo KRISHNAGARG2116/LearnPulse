@@ -1,19 +1,22 @@
 package com.learnpulse.backend.service;
 
 import com.learnpulse.backend.ai.PromptManager;
+import com.learnpulse.backend.dto.AiChatHistoryDTO;
 import com.learnpulse.backend.dto.DocumentRagRequest;
 import com.learnpulse.backend.dto.DocumentRagResponse;
 import com.learnpulse.backend.dto.RagSourceDTO;
+import com.learnpulse.backend.entity.AiChatHistory;
 import com.learnpulse.backend.entity.UploadedDocument;
 import com.learnpulse.backend.entity.User;
 import com.learnpulse.backend.exception.ApiException;
 import com.learnpulse.backend.exception.ResourceNotFoundException;
+import com.learnpulse.backend.repository.AiChatHistoryRepository;
 import com.learnpulse.backend.repository.UploadedDocumentRepository;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.ChatClient;
 import org.springframework.ai.chat.prompt.Prompt;
 import org.springframework.ai.document.Document;
+import org.springframework.ai.ollama.api.OllamaOptions;
 import org.springframework.ai.vectorstore.VectorStore;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -39,6 +42,18 @@ public class DocumentRagService {
     private final PromptManager promptManager;
     private final ChatClient chatClient;
     private final AiTelemetryService aiTelemetryService;
+    private AiChatHistoryRepository chatHistoryRepository;
+    private org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setChatHistoryRepository(AiChatHistoryRepository chatHistoryRepository) {
+        this.chatHistoryRepository = chatHistoryRepository;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setJdbcTemplate(org.springframework.jdbc.core.JdbcTemplate jdbcTemplate) {
+        this.jdbcTemplate = jdbcTemplate;
+    }
 
     private final Set<UUID> indexedDocumentCache = ConcurrentHashMap.newKeySet();
 
@@ -94,7 +109,7 @@ public class DocumentRagService {
         // 2. Ensure Document is Indexed into PgVectorStore (Idempotent Ingestion)
         ensureDocumentIndexed(document);
 
-        // 3. Perform Vector Similarity Retrieval (limit to top 2 chunks for fast demo grounding)
+        // 3. Perform Vector Similarity Retrieval (limit to top 2 focused chunks for fast grounded inference)
         List<Document> retrievedChunks = retrievalService.retrieveRelevantChunks(
                 question,
                 documentId,
@@ -105,6 +120,7 @@ public class DocumentRagService {
         // 4. Handle No-Context / Below-Threshold Scenario (NO CONTEXT -> NO FAKE ANSWER)
         if (CollectionUtils.isEmpty(retrievedChunks)) {
             log.info("No relevant context found for question '{}' on document ID {}", question, documentId);
+            persistRagHistory(studentUser, documentId, question, NO_CONTEXT_FOUND_RESPONSE);
             return DocumentRagResponse.builder()
                     .documentId(documentId)
                     .question(question)
@@ -115,9 +131,16 @@ public class DocumentRagService {
                     .build();
         }
 
-        // 5. Construct Grounded RAG Context & Prompt
+        // 5. Construct Grounded RAG Context & Bounded Prompt
         String combinedContextText = buildCombinedContextText(retrievedChunks);
-        Prompt ragPrompt = promptManager.buildRagPrompt(combinedContextText, question);
+        Prompt rawRagPrompt = promptManager.buildRagPrompt(combinedContextText, question);
+        Prompt ragPrompt = new Prompt(
+                rawRagPrompt.getInstructions(),
+                OllamaOptions.create()
+                        .withTemperature(0.2f)
+                        .withNumPredict(110)
+                        .withNumCtx(1536)
+        );
 
         // 6. Execute LLM Call using Existing Qwen ChatClient
         String aiAnswer;
@@ -159,8 +182,12 @@ public class DocumentRagService {
             }
         }
 
-        // 7. Map Source Metadata
+        // 7. Map Source Metadata & Persist Q&A History
         List<RagSourceDTO> sources = mapToSourceDTOs(retrievedChunks);
+
+        if (!fallback) {
+            persistRagHistory(studentUser, documentId, question, aiAnswer);
+        }
 
         return DocumentRagResponse.builder()
                 .documentId(documentId)
@@ -170,6 +197,50 @@ public class DocumentRagService {
                 .fallback(fallback)
                 .timestamp(Instant.now())
                 .build();
+    }
+
+    private void persistRagHistory(User studentUser, UUID documentId, String question, String answer) {
+        if (chatHistoryRepository == null || studentUser == null || studentUser.getId() == null) {
+            return;
+        }
+        try {
+            AiChatHistory ragRecord = AiChatHistory.builder()
+                    .user(studentUser)
+                    .conversationId("rag:" + documentId)
+                    .userMessage(question)
+                    .aiResponse(answer)
+                    .createdAt(Instant.now())
+                    .build();
+            chatHistoryRepository.save(ragRecord);
+        } catch (Exception dbEx) {
+            log.warn("Failed to persist RAG Q&A history for document {}: {}", documentId, dbEx.getMessage());
+        }
+    }
+
+    public List<AiChatHistoryDTO> getDocumentQaHistory(User studentUser, UUID documentId) {
+        if (studentUser == null || studentUser.getId() == null) {
+            throw new ApiException("Authentication required to retrieve document Q&A history", HttpStatus.UNAUTHORIZED);
+        }
+        if (documentId == null || chatHistoryRepository == null) {
+            return Collections.emptyList();
+        }
+        List<AiChatHistory> records = chatHistoryRepository.findByUserIdAndConversationIdOrderByCreatedAtAsc(
+                studentUser.getId(), "rag:" + documentId);
+        if (records == null || records.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<AiChatHistoryDTO> dtos = new ArrayList<>();
+        for (AiChatHistory h : records) {
+            dtos.add(AiChatHistoryDTO.builder()
+                    .id(h.getId())
+                    .conversationId(h.getConversationId())
+                    .userMessage(h.getUserMessage())
+                    .aiResponse(h.getAiResponse())
+                    .createdAt(h.getCreatedAt())
+                    .build());
+        }
+        Collections.reverse(dtos);
+        return dtos;
     }
 
     public synchronized void ensureDocumentIndexed(UploadedDocument document) {
@@ -182,11 +253,55 @@ public class DocumentRagService {
             return;
         }
 
-        List<Document> existingVectorStoreChunks = retrievalService.retrieveRelevantChunks("test search", docId, 1, 0.0);
-        if (!CollectionUtils.isEmpty(existingVectorStoreChunks)) {
-            log.info("Document ID {} is already indexed in PgVectorStore", docId);
-            indexedDocumentCache.add(docId);
-            return;
+        if (jdbcTemplate != null) {
+            try {
+                Integer chunkCount = jdbcTemplate.queryForObject(
+                        "SELECT count(*) FROM vector_store WHERE metadata->>'documentId' = ?",
+                        Integer.class,
+                        docId.toString()
+                );
+                if (chunkCount != null && chunkCount > 0) {
+                    if (chunkCount == 1) {
+                        Integer maxLen = jdbcTemplate.queryForObject(
+                                "SELECT COALESCE(max(length(content)), 0) FROM vector_store WHERE metadata->>'documentId' = ?",
+                                Integer.class,
+                                docId.toString()
+                        );
+                        if (maxLen != null && maxLen > 1200) {
+                            log.info("Re-indexing document ID {} ('{}') to replace coarse single-chunk vector", docId, document.getOriginalFileName());
+                            jdbcTemplate.update("DELETE FROM vector_store WHERE metadata->>'documentId' = ?", docId.toString());
+                        } else {
+                            log.info("Document ID {} is already indexed in PgVectorStore ({} chunk)", docId, chunkCount);
+                            indexedDocumentCache.add(docId);
+                            return;
+                        }
+                    } else {
+                        log.info("Document ID {} is already indexed in PgVectorStore ({} chunks)", docId, chunkCount);
+                        indexedDocumentCache.add(docId);
+                        return;
+                    }
+                }
+            } catch (Exception dbEx) {
+                log.warn("Fast vector_store index check failed for {}, falling back to similarity check: {}", docId, dbEx.getMessage());
+            }
+        } else {
+            List<Document> existingVectorStoreChunks = retrievalService.retrieveRelevantChunks("test search", docId, 2, 0.0);
+            if (!CollectionUtils.isEmpty(existingVectorStoreChunks)) {
+                boolean staleCoarseChunk = existingVectorStoreChunks.size() == 1
+                        && existingVectorStoreChunks.get(0).getContent() != null
+                        && existingVectorStoreChunks.get(0).getContent().length() > 1200;
+                if (!staleCoarseChunk) {
+                    log.info("Document ID {} is already indexed in PgVectorStore", docId);
+                    indexedDocumentCache.add(docId);
+                    return;
+                }
+                log.info("Re-indexing document ID {} ('{}') to replace coarse single-chunk vector", docId, document.getOriginalFileName());
+                try {
+                    vectorStore.delete(List.of(existingVectorStoreChunks.get(0).getId()));
+                } catch (Exception delEx) {
+                    log.warn("Could not delete stale vector chunk for document {}: {}", docId, delEx.getMessage());
+                }
+            }
         }
 
         log.info("Indexing document ID {} ('{}') into PgVectorStore...", docId, document.getOriginalFileName());

@@ -20,8 +20,8 @@ public class DocumentChunkingService {
     private final TokenTextSplitter textSplitter;
 
     public DocumentChunkingService(
-            @Value("${rag.chunk-size:800}") int chunkSize,
-            @Value("${rag.chunk-overlap:100}") int chunkOverlap,
+            @Value("${rag.chunk-size:180}") int chunkSize,
+            @Value("${rag.chunk-overlap:30}") int chunkOverlap,
             @Value("${rag.min-chunk-size:20}") int minChunkSize) {
         this.chunkSize = chunkSize;
         this.chunkOverlap = chunkOverlap;

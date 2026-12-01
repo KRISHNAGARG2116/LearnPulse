@@ -56,11 +56,11 @@ spring:
         format_sql: true
 
 rag:
-  chunk-size: ${RAG_CHUNK_SIZE:800}
-  chunk-overlap: ${RAG_CHUNK_OVERLAP:100}
+  chunk-size: ${RAG_CHUNK_SIZE:180}
+  chunk-overlap: ${RAG_CHUNK_OVERLAP:30}
   min-chunk-size: ${RAG_MIN_CHUNK_SIZE:20}
   top-k: ${RAG_TOP_K:4}
-  similarity-threshold: ${RAG_SIMILARITY_THRESHOLD:0.5}
+  similarity-threshold: ${RAG_SIMILARITY_THRESHOLD:0.45}
 
 springdoc:
   api-docs:

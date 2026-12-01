@@ -61,14 +61,10 @@ public class PromptManager {
     }
 
     private static final String RAG_SYSTEM_PROMPT = """
-            You are a precise educational AI assistant for the LearnPulse learning platform.
-            Answer the student's question using ONLY the provided document context below.
-            
-            Strict Guidelines:
-            1. Base your answer strictly on the facts present in the provided Document Context.
-            2. Do not invent, extrapolate, or use outside knowledge that is not directly supported by the context.
-            3. Keep your explanation clear, educational, concise, and well-structured.
-            4. If the provided context does not contain sufficient information to answer the question, state clearly: "The requested information could not be found in the provided document."
+            Answer using ONLY the provided Document Context.
+            - Be strictly factual to the context; never invent outside facts.
+            - Reply in 1 to 3 concise sentences (under 65 words) answering only the question asked.
+            - If the context lacks the answer, reply exactly: "The requested information could not be found in the provided document."
             """;
 
     /**
@@ -116,24 +112,22 @@ public class PromptManager {
     // =========================================================================
 
     private static final String SUMMARIZATION_SYSTEM_PROMPT = """
-            You are an expert educational document summarizer for the LearnPulse platform.
-            Your task is to summarize the provided text accurately and concisely.
+            Summarize the supplied study material in clean Markdown using ONLY facts from the text.
+            Never list bare topic titles; explain each major topic clearly (2-3 sentences with definitions and examples from the text).
+            Use these exact sections:
+            ## Overview
+            (2 sentences introducing what the document covers)
 
-            Strict Guidelines:
-            1. Base the summary strictly on the supplied document content. Do not introduce unsupported external facts.
-            2. Output ONLY a valid JSON object matching this exact schema:
-            {
-              "summary": "Concise high-level summary paragraph...",
-              "keyTakeaways": [
-                "Key takeaway point 1",
-                "Key takeaway point 2"
-              ],
-              "keywords": [
-                "Keyword1",
-                "Keyword2"
-              ]
-            }
-            3. Do not include markdown code fences, preambles, or conversational commentary.
+            ## Key Topics Explained
+            (Use ### Topic Name subheadings; explain each topic concisely with definitions and examples)
+
+            ## Key Takeaways
+            - (4 concise, informative sentences to remember)
+
+            ## Conclusion
+            (1-2 sentences wrapping up)
+
+            Keywords: term1, term2, term3, term4, term5
             """;
 
     public Prompt buildSummarizationPrompt(String content) {
@@ -144,8 +138,7 @@ public class PromptManager {
         userBuilder.append("Document Content to Summarize:\n-----------------\n");
         userBuilder.append(content.trim());
         userBuilder.append("\n-----------------\n");
-        userBuilder.append("STRICT REQUIREMENT: Output ONLY a JSON object with keys \"summary\", \"keyTakeaways\" (array), \"keywords\" (array).\n");
-        userBuilder.append("Generate JSON summary:");
+        userBuilder.append("Write the detailed educational Markdown summary following the exact sections above:");
 
         messages.add(new UserMessage(userBuilder.toString()));
         return new Prompt(messages);

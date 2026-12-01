@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   generateFlashcards,
   getStudentEnrolledSubjects,
@@ -7,6 +7,7 @@ import {
   deleteFlashcard
 } from '../../api/lmsApi';
 import { FlashcardItem, EnrolledSubjectDTO, StudentFlashcardDTO } from '../../types/lms';
+import { useAiTask } from '../../context/AiTaskContext';
 import {
   Layers,
   RotateCw,
@@ -87,13 +88,55 @@ export const StudentFlashcardsPage: React.FC = () => {
   const [savingCardId, setSavingCardId] = useState<string | null>(null);
   const [saveSuccessMsg, setSaveSuccessMsg] = useState<string | null>(null);
 
-  const fetchSavedCards = async () => {
+  const { startTask, getTask } = useAiTask();
+  const flashcardTask = getTask('FLASHCARDS');
+  const lastSyncedTaskIdRef = useRef<string | null>(null);
+
+  const fetchSavedCards = async (): Promise<StudentFlashcardDTO[]> => {
     try {
       const data = await getSavedFlashcards();
-      setSavedCards(data || []);
+      const list = data || [];
+      setSavedCards(list);
+      return list;
     } catch (err) {
       console.warn('Failed to fetch persisted flashcards from database:', err);
+      return [];
     }
+  };
+
+  const persistDeckToDatabase = async (deckName: string, generated: FlashcardItem[]) => {
+    try {
+      const existing = await getSavedFlashcards().catch(() => []);
+      const existingQuestions = new Set(
+        (existing || []).map((c) => c.question.trim().toLowerCase())
+      );
+      for (const card of generated) {
+        if (!existingQuestions.has(card.question.trim().toLowerCase())) {
+          await saveFlashcard({
+            deckTitle: deckName,
+            question: card.question,
+            answer: card.answer,
+          });
+        }
+      }
+      await fetchSavedCards();
+    } catch (err) {
+      console.warn('Failed to auto-persist generated flashcards:', err);
+    }
+  };
+
+  const handleOpenSavedDeck = (targetDeckTitle: string) => {
+    const deckCards = savedCards
+      .filter((c) => c.deckTitle === targetDeckTitle)
+      .map((c) => ({ id: c.id, question: c.question, answer: c.answer }));
+    if (deckCards.length === 0) return;
+    setDeckTitle(targetDeckTitle);
+    setCards(deckCards);
+    setCurrentIndex(0);
+    setIsFlipped(false);
+    setMastery({});
+    setIsSessionCompleted(false);
+    setDeckError(null);
   };
 
   const handleSaveCurrentCard = async (card: FlashcardItem) => {
@@ -124,6 +167,44 @@ export const StudentFlashcardsPage: React.FC = () => {
     }
   };
 
+  // Synchronize with background AI Flashcards task across route navigation
+  useEffect(() => {
+    if (!flashcardTask) return;
+    if (flashcardTask.status === 'running') {
+      setLoadingDeck(true);
+      setGenerating(true);
+    } else if (flashcardTask.status === 'completed') {
+      setLoadingDeck(false);
+      setGenerating(false);
+      if (flashcardTask.result && lastSyncedTaskIdRef.current !== flashcardTask.id) {
+        lastSyncedTaskIdRef.current = flashcardTask.id;
+        const { deckName, items, key } = flashcardTask.result as {
+          deckName: string;
+          items: FlashcardItem[];
+          key: string;
+        };
+        if (items && items.length > 0) {
+          setCards(items);
+          setDeckTitle(deckName);
+          setActiveDeckKey(key);
+          setCachedDecks((prev) => ({ ...prev, [key]: items }));
+          setCurrentIndex(0);
+          setIsFlipped(false);
+          setMastery({});
+          setIsSessionCompleted(false);
+          fetchSavedCards();
+        }
+      }
+    } else if (flashcardTask.status === 'failed') {
+      setLoadingDeck(false);
+      setGenerating(false);
+      if (flashcardTask.error && lastSyncedTaskIdRef.current !== flashcardTask.id) {
+        lastSyncedTaskIdRef.current = flashcardTask.id;
+        setDeckError(flashcardTask.error);
+      }
+    }
+  }, [flashcardTask]);
+
   // Fetch enrolled subjects and saved cards on mount
   useEffect(() => {
     const fetchInitialData = async () => {
@@ -133,7 +214,17 @@ export const StudentFlashcardsPage: React.FC = () => {
       } catch (err) {
         console.warn('Could not fetch enrolled subjects for flashcards:', err);
       }
-      fetchSavedCards();
+      const existing = await fetchSavedCards();
+      if (existing.length > 0 && !flashcardTask) {
+        const latestDeckTitle = existing[0].deckTitle;
+        const deckCards = existing
+          .filter((c) => c.deckTitle === latestDeckTitle)
+          .map((c) => ({ id: c.id, question: c.question, answer: c.answer }));
+        setDeckTitle(latestDeckTitle);
+        setCards(deckCards);
+      } else if (!flashcardTask) {
+        loadDeckDynamically('os-concepts');
+      }
     };
     fetchInitialData();
   }, []);
@@ -147,32 +238,46 @@ export const StudentFlashcardsPage: React.FC = () => {
     setIsSessionCompleted(false);
     setDeckError(null);
 
+    const seed = CURRICULUM_SEEDS[key];
+    const targetTitle = seed ? seed.title : 'Custom AI Generated Deck';
+    setDeckTitle(targetTitle);
+
     // If already cached and not forced to regenerate, use cache
     if (!forceRegenerate && cachedDecks[key] && cachedDecks[key].length > 0) {
       setCards(cachedDecks[key]);
       return;
     }
 
-    const seed = CURRICULUM_SEEDS[key];
     const content = seed ? seed.seedText : customContent;
     if (!content) return;
 
     setLoadingDeck(true);
     try {
-      const response = await generateFlashcards({
-        content,
-        cardCount: 5,
-      });
+      const taskResult = await startTask(
+        'FLASHCARDS',
+        `Flashcards: ${targetTitle}`,
+        '/student/flashcards',
+        async () => {
+          const response = await generateFlashcards({
+            content,
+            cardCount: 5,
+          });
+          const fetchedCards: FlashcardItem[] = (response?.flashcards || []).map((f, i) => ({
+            id: `${key}-${Date.now()}-${i}`,
+            question: f.question,
+            answer: f.answer,
+          }));
+          if (fetchedCards.length > 0) {
+            await persistDeckToDatabase(targetTitle, fetchedCards);
+          }
+          return { deckName: targetTitle, items: fetchedCards, key };
+        },
+        targetTitle
+      );
 
-      if (response && response.flashcards && response.flashcards.length > 0) {
-        const fetchedCards: FlashcardItem[] = response.flashcards.map((f, i) => ({
-          id: `${key}-${Date.now()}-${i}`,
-          question: f.question,
-          answer: f.answer,
-        }));
-
-        setCards(fetchedCards);
-        setCachedDecks((prev) => ({ ...prev, [key]: fetchedCards }));
+      if (taskResult.items.length > 0) {
+        setCards(taskResult.items);
+        setCachedDecks((prev) => ({ ...prev, [key]: taskResult.items }));
       } else {
         setDeckError('The backend AI service returned an empty flashcard list.');
       }
@@ -187,11 +292,6 @@ export const StudentFlashcardsPage: React.FC = () => {
       setLoadingDeck(false);
     }
   };
-
-  // Initial load on mount
-  useEffect(() => {
-    loadDeckDynamically('os-concepts');
-  }, []);
 
   // Keyboard navigation: Space = flip, ArrowLeft = prev, ArrowRight = next
   useEffect(() => {
@@ -270,25 +370,39 @@ export const StudentFlashcardsPage: React.FC = () => {
 
     setGenerating(true);
     setGeneratorError(null);
+    const sourceText = customContent.trim();
+    const targetCount = customCardCount;
+    const customTitle = `Custom AI Deck (${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})`;
+    const customKey = 'custom-' + Date.now();
 
     try {
-      const response = await generateFlashcards({
-        content: customContent.trim(),
-        cardCount: customCardCount,
-      });
+      const taskResult = await startTask(
+        'FLASHCARDS',
+        `Flashcards: ${customTitle}`,
+        '/student/flashcards',
+        async () => {
+          const response = await generateFlashcards({
+            content: sourceText,
+            cardCount: targetCount,
+          });
+          const generatedItems: FlashcardItem[] = (response?.flashcards || []).map((f, i) => ({
+            id: 'custom-' + Date.now() + '-' + i,
+            question: f.question,
+            answer: f.answer,
+          }));
+          if (generatedItems.length > 0) {
+            await persistDeckToDatabase(customTitle, generatedItems);
+          }
+          return { deckName: customTitle, items: generatedItems, key: customKey };
+        },
+        `${targetCount} cards`
+      );
 
-      if (response && response.flashcards && response.flashcards.length > 0) {
-        const generatedItems: FlashcardItem[] = response.flashcards.map((f, i) => ({
-          id: 'custom-' + Date.now() + '-' + i,
-          question: f.question,
-          answer: f.answer,
-        }));
-
-        const customKey = 'custom-' + Date.now();
-        setCards(generatedItems);
-        setCachedDecks((prev) => ({ ...prev, [customKey]: generatedItems }));
+      if (taskResult.items.length > 0) {
+        setCards(taskResult.items);
+        setCachedDecks((prev) => ({ ...prev, [customKey]: taskResult.items }));
         setActiveDeckKey(customKey);
-        setDeckTitle('Custom AI Generated Deck');
+        setDeckTitle(customTitle);
         setCurrentIndex(0);
         setIsFlipped(false);
         setMastery({});
@@ -706,31 +820,53 @@ export const StudentFlashcardsPage: React.FC = () => {
 
         {savedCards.length === 0 ? (
           <p className="text-xs text-slate-500 italic py-2">
-            No cards saved to your database library yet. Click "Save to Library" on any card to persist it across sessions.
+            No cards saved to your database library yet. Generated decks are automatically persisted here across sessions.
           </p>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-h-96 overflow-y-auto">
-            {savedCards.map((sc) => (
-              <div
-                key={sc.id}
-                className="p-4 rounded-xl bg-slate-900/60 border border-slate-800/80 hover:border-slate-700 space-y-2 relative group transition-all"
-              >
-                <div className="flex items-center justify-between">
-                  <span className="text-[10px] font-bold text-indigo-400 uppercase tracking-wider font-mono">
-                    {sc.deckTitle}
-                  </span>
-                  <button
-                    onClick={() => handleDeleteCard(sc.id)}
-                    className="p-1 rounded-lg text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 transition-colors opacity-0 group-hover:opacity-100"
-                    title="Delete saved card"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+          <div className="space-y-4">
+            <div className="flex flex-wrap gap-2">
+              {Array.from(new Set(savedCards.map((c) => c.deckTitle))).map((title) => (
+                <button
+                  key={title}
+                  type="button"
+                  onClick={() => handleOpenSavedDeck(title)}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition ${
+                    deckTitle === title
+                      ? 'bg-indigo-600/25 border-indigo-500 text-indigo-200'
+                      : 'bg-slate-900 border-slate-800 hover:border-indigo-500/40 text-slate-300'
+                  }`}
+                >
+                  Open Deck: {title}
+                </button>
+              ))}
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-h-96 overflow-y-auto">
+              {savedCards.map((sc) => (
+                <div
+                  key={sc.id}
+                  onClick={() => handleOpenSavedDeck(sc.deckTitle)}
+                  className="p-4 rounded-xl bg-slate-900/60 border border-slate-800/80 hover:border-indigo-500/40 cursor-pointer space-y-2 relative group transition-all"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-bold text-indigo-400 uppercase tracking-wider font-mono">
+                      {sc.deckTitle}
+                    </span>
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleDeleteCard(sc.id);
+                      }}
+                      className="p-1 rounded-lg text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 transition-colors"
+                      title="Delete saved card"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <p className="text-xs font-semibold text-white">{sc.question}</p>
+                  <p className="text-xs text-slate-400 leading-relaxed pt-1 border-t border-slate-800/50">{sc.answer}</p>
                 </div>
-                <p className="text-xs font-semibold text-white">{sc.question}</p>
-                <p className="text-xs text-slate-400 leading-relaxed pt-1 border-t border-slate-800/50">{sc.answer}</p>
-              </div>
-            ))}
+              ))}
+            </div>
           </div>
         )}
       </div>

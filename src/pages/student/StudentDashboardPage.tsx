@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../hooks/useAuth';
-import { getStudentProgress, getStudentEnrolledSubjects } from '../../api/lmsApi';
-import { StudentProgressDTO, EnrolledSubjectDTO } from '../../types/lms';
+import { getStudentProgress, getStudentEnrolledSubjects, getSummaryHistory } from '../../api/lmsApi';
+import { StudentProgressDTO, EnrolledSubjectDTO, SavedSummaryDTO } from '../../types/lms';
+import { SummaryReaderModal } from '../../components/SummaryReaderModal';
 import {
   Sparkles,
   BookOpen,
@@ -21,6 +22,8 @@ export const StudentDashboardPage: React.FC = () => {
   const { user } = useAuth();
   const [progress, setProgress] = useState<StudentProgressDTO | null>(null);
   const [enrolledSubjects, setEnrolledSubjects] = useState<EnrolledSubjectDTO[]>([]);
+  const [savedSummaries, setSavedSummaries] = useState<SavedSummaryDTO[]>([]);
+  const [activeSummary, setActiveSummary] = useState<SavedSummaryDTO | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -29,12 +32,14 @@ export const StudentDashboardPage: React.FC = () => {
       setLoading(true);
       setError(null);
       try {
-        const [progressData, enrolledData] = await Promise.all([
+        const [progressData, enrolledData, summaryData] = await Promise.all([
           getStudentProgress().catch(() => null),
           getStudentEnrolledSubjects().catch(() => []),
+          getSummaryHistory().catch(() => []),
         ]);
         setProgress(progressData);
         setEnrolledSubjects(enrolledData);
+        setSavedSummaries(summaryData);
       } catch (err: any) {
         setError(err.message || 'Failed to load dashboard data. Please try again.');
       } finally {
@@ -215,6 +220,65 @@ export const StudentDashboardPage: React.FC = () => {
         )}
       </div>
 
+      {/* Saved AI Summaries */}
+      <div className="glass-panel rounded-2xl p-6 border border-slate-800 space-y-4">
+        <div className="flex items-center justify-between">
+          <h2 className="text-lg font-bold text-white flex items-center gap-2">
+            <Sparkles className="w-5 h-5 text-indigo-400" />
+            <span>Saved AI Summaries ({savedSummaries.length})</span>
+          </h2>
+          <Link
+            to="/student/subjects"
+            className="text-xs font-semibold text-indigo-400 hover:text-indigo-300 inline-flex items-center gap-1"
+          >
+            <span>Browse Materials</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </Link>
+        </div>
+
+        {savedSummaries.length === 0 ? (
+          <div className="p-6 text-center border border-dashed border-slate-800 rounded-xl space-y-1">
+            <p className="text-slate-400 text-sm font-medium">No saved document summaries yet.</p>
+            <p className="text-slate-500 text-xs">
+              Open any chapter material and click "AI Summarize Material" to generate and save a study summary.
+            </p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {savedSummaries.map((item) => (
+              <div
+                key={item.id}
+                className="p-4 rounded-xl bg-slate-950/60 border border-slate-800 hover:border-indigo-500/40 transition-all flex flex-col justify-between gap-3"
+              >
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-white truncate">{item.title}</span>
+                    <span className="text-[11px] text-slate-500 shrink-0">
+                      {new Date(item.createdAt).toLocaleDateString()}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-300 line-clamp-3 leading-relaxed">
+                    {item.summary.replace(/^#{1,4}\s+/gm, '').replace(/\*\*([^*]+)\*\*/g, '$1')}
+                  </p>
+                </div>
+                <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-800/80">
+                  <span className="text-[11px] text-slate-400">
+                    {item.keyTakeaways?.length || 0} takeaways • {item.keywords?.length || 0} keywords
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setActiveSummary(item)}
+                    className="px-3 py-1.5 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-500/30 text-xs font-semibold transition-all"
+                  >
+                    Open Full Summary
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
       {/* Recent Quiz Attempts */}
       <div className="glass-panel rounded-2xl p-6 border border-slate-800 space-y-4">
         <div className="flex items-center justify-between">
@@ -279,6 +343,22 @@ export const StudentDashboardPage: React.FC = () => {
           </div>
         )}
       </div>
+
+      <SummaryReaderModal
+        isOpen={Boolean(activeSummary)}
+        title={activeSummary?.title || 'AI Document Summary'}
+        createdAt={activeSummary?.createdAt}
+        summary={
+          activeSummary
+            ? {
+                summary: activeSummary.summary,
+                keyTakeaways: activeSummary.keyTakeaways,
+                keywords: activeSummary.keywords,
+              }
+            : null
+        }
+        onClose={() => setActiveSummary(null)}
+      />
     </div>
   );
 };

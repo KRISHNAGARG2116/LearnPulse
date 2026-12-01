@@ -39,4 +39,19 @@ public class DocumentRagController {
 
         return ResponseEntity.ok(ApiResponse.success("Document RAG response generated successfully", response));
     }
+
+    @GetMapping("/ask-document/history")
+    @Operation(
+            summary = "Get Document RAG Q&A History",
+            description = "Retrieves previously persisted RAG Q&A history for the authenticated student and document."
+    )
+    public ResponseEntity<ApiResponse<java.util.List<com.learnpulse.backend.dto.AiChatHistoryDTO>>> getDocumentQaHistory(
+            @RequestParam java.util.UUID documentId,
+            @AuthenticationPrincipal User currentUser) {
+
+        java.util.List<com.learnpulse.backend.dto.AiChatHistoryDTO> history =
+                documentRagService.getDocumentQaHistory(currentUser, documentId);
+
+        return ResponseEntity.ok(ApiResponse.success("Document Q&A history retrieved successfully", history));
+    }
 }

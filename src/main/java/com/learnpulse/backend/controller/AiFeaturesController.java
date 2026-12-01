@@ -40,6 +40,18 @@ public class AiFeaturesController {
         return ResponseEntity.ok(ApiResponse.success("Document summarized successfully", response));
     }
 
+    @GetMapping("/summarize/history")
+    @PreAuthorize("hasRole('STUDENT')")
+    @Operation(summary = "Get Saved Document Summaries", description = "Retrieves previously generated and saved summaries for the authenticated student.")
+    public ResponseEntity<ApiResponse<java.util.List<SavedSummaryDTO>>> getSummaryHistory(
+            @AuthenticationPrincipal User currentUser,
+            @RequestParam(required = false) java.util.UUID documentId,
+            @RequestParam(required = false) java.util.UUID chapterId) {
+
+        java.util.List<SavedSummaryDTO> history = summarizationService.getSavedSummaries(currentUser, documentId, chapterId);
+        return ResponseEntity.ok(ApiResponse.success("Saved summaries retrieved successfully", history));
+    }
+
     @PostMapping("/explain-code")
     @PreAuthorize("hasRole('STUDENT')")
     @Operation(summary = "Explain Source Code Statically", description = "Generates a structured static analysis and explanation of source code.")

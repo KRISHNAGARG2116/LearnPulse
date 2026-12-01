@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
-import { getChapterById, getDocuments, getNotes, summarizeContent } from '../../api/lmsApi';
-import { ChapterDTO, DocumentDTO, NoteDTO, SummarizeResponse } from '../../types/lms';
+import { getChapterById, getDocuments, getNotes, getSummaryHistory, summarizeContent } from '../../api/lmsApi';
+import { ChapterDTO, DocumentDTO, NoteDTO, SavedSummaryDTO, SummarizeResponse } from '../../types/lms';
 import { useAiTask } from '../../context/AiTaskContext';
 import { PdfViewer } from '../../components/PdfViewer';
+import { SummaryReaderModal } from '../../components/SummaryReaderModal';
 import {
   FileText,
   BookOpen,
@@ -14,11 +15,9 @@ import {
   Calendar,
   HardDrive,
   Sparkles,
-  X,
-  CheckCircle2,
-  Tag,
   Paperclip,
   User,
+  Clock,
 } from 'lucide-react';
 
 export const StudentMaterialViewerPage: React.FC = () => {
@@ -44,10 +43,28 @@ export const StudentMaterialViewerPage: React.FC = () => {
   const [summaryResult, setSummaryResult] = useState<SummarizeResponse | null>(null);
   const [summaryError, setSummaryError] = useState<string | null>(null);
   const [showSummaryModal, setShowSummaryModal] = useState<boolean>(false);
+  const [selectedSummaryTitle, setSelectedSummaryTitle] = useState<string>('AI Document Summary');
+  const [savedSummaries, setSavedSummaries] = useState<SavedSummaryDTO[]>([]);
 
   // Background Non-Blocking AI Task Hook
-  const { startTask, getTask } = useAiTask();
+  const { startTask, getTask, clearTask } = useAiTask();
   const summaryTask = getTask('SUMMARIZE');
+
+  const handleCloseSummaryModal = () => {
+    setShowSummaryModal(false);
+    if (summaryTask && summaryTask.status !== 'running') {
+      clearTask('SUMMARIZE');
+    }
+  };
+
+  const refreshSavedSummaries = async (targetChapterId?: string) => {
+    try {
+      const history = await getSummaryHistory(targetChapterId ? { chapterId: targetChapterId } : undefined);
+      setSavedSummaries(history);
+    } catch {
+      // Non-blocking history fetch
+    }
+  };
 
   // Synchronize with background task across navigation
   useEffect(() => {
@@ -57,17 +74,21 @@ export const StudentMaterialViewerPage: React.FC = () => {
         setShowSummaryModal(true);
       } else if (summaryTask.status === 'completed') {
         setSummarizing(false);
-        if (summaryTask.result && !summaryResult) {
+        if (summaryTask.result) {
           setSummaryResult(summaryTask.result);
+          setSelectedSummaryTitle(summaryTask.title || 'AI Document Summary');
+          setShowSummaryModal(true);
+          refreshSavedSummaries(chapterId);
         }
       } else if (summaryTask.status === 'failed') {
         setSummarizing(false);
-        if (summaryTask.error && !summaryError) {
+        if (summaryTask.error) {
           setSummaryError(summaryTask.error);
+          setShowSummaryModal(true);
         }
       }
     }
-  }, [summaryTask]);
+  }, [summaryTask, chapterId]);
 
   useEffect(() => {
     if (!chapterId) return;
@@ -76,14 +97,16 @@ export const StudentMaterialViewerPage: React.FC = () => {
       setLoading(true);
       setError(null);
       try {
-        const [chapData, docData, noteData] = await Promise.all([
+        const [chapData, docData, noteData, summaryHistoryData] = await Promise.all([
           getChapterById(chapterId).catch(() => null),
           getDocuments(undefined, chapterId).catch(() => []),
           getNotes(undefined, chapterId).catch(() => []),
+          getSummaryHistory({ chapterId }).catch(() => []),
         ]);
         setChapter(chapData);
         setDocuments(docData);
         setNotes(noteData);
+        setSavedSummaries(summaryHistoryData);
 
         if (docData.length > 0) {
           setSelectedDoc(docData[0]);
@@ -131,10 +154,14 @@ export const StudentMaterialViewerPage: React.FC = () => {
       return;
     }
 
-    // Bound to optimal demonstration size (3,000 max characters) for rapid CPU summarization
-    const sanitizedContent = rawText.slice(0, 3000);
-    const docTitle = selectedDoc?.originalFileName || selectedNote?.title || 'Material';
+    // Bound to 12,000 chars so backend can sample opening, middle, and closing sections
+    const sanitizedContent = rawText.slice(0, 12000);
+    const docTitle =
+      (activeTab === 'DOCUMENTS' ? selectedDoc?.originalFileName : selectedNote?.title) || 'Material';
+    const docId =
+      activeTab === 'DOCUMENTS' ? selectedDoc?.id : selectedNote?.documentId || undefined;
     const taskTitle = `Summarizing ${docTitle}`;
+    setSelectedSummaryTitle(docTitle);
 
     try {
       setSummarizing(true);
@@ -143,10 +170,17 @@ export const StudentMaterialViewerPage: React.FC = () => {
         'SUMMARIZE',
         taskTitle,
         window.location.pathname,
-        () => summarizeContent({ content: sanitizedContent }),
+        () =>
+          summarizeContent({
+            content: sanitizedContent,
+            documentId: docId,
+            chapterId,
+            title: docTitle,
+          }),
         'AI Structured Summary'
       );
       setSummaryResult(res);
+      await refreshSavedSummaries(chapterId);
     } catch (err: any) {
       setSummaryError(
         err?.response?.data?.message ||
@@ -334,7 +368,13 @@ export const StudentMaterialViewerPage: React.FC = () => {
                     </div>
 
                     {selectedDoc.contentType === 'application/pdf' || selectedDoc.originalFileName.endsWith('.pdf') ? (
-                      <PdfViewer documentId={selectedDoc.id} title={selectedDoc.originalFileName} />
+                      !showSummaryModal ? (
+                        <PdfViewer documentId={selectedDoc.id} title={selectedDoc.originalFileName} />
+                      ) : (
+                        <div className="p-10 bg-slate-900/60 border border-slate-800 rounded-2xl text-center text-xs text-slate-400">
+                          Document preview paused while viewing summary.
+                        </div>
+                      )
                     ) : (
                       <div className="p-12 bg-slate-900/60 border border-slate-800 rounded-2xl text-center space-y-3">
                         <FileText className="w-12 h-12 text-indigo-400 mx-auto" />
@@ -480,122 +520,80 @@ export const StudentMaterialViewerPage: React.FC = () => {
         </>
       )}
 
-      {/* AI DOCUMENT SUMMARIZATION MODAL (GAP-09) */}
-      {showSummaryModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-2xl max-h-[85vh] overflow-y-auto p-6 shadow-2xl relative space-y-5">
-            <button
-              onClick={() => setShowSummaryModal(false)}
-              className="absolute right-4 top-4 text-slate-400 hover:text-white"
-            >
-              <X className="w-5 h-5" />
-            </button>
-
-            {/* Modal Header */}
-            <div className="flex items-center gap-3 pb-3 border-b border-slate-800">
-              <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-indigo-600 to-purple-600 text-white flex items-center justify-center shadow-lg shadow-indigo-600/30">
-                <Sparkles className="w-5 h-5 text-amber-300" />
+      {/* SAVED AI SUMMARIES PANEL */}
+      {savedSummaries.length > 0 && (
+        <div className="glass-panel rounded-2xl p-5 md:p-6 border border-slate-800 bg-slate-900/60 space-y-4">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-lg bg-indigo-500/15 border border-indigo-500/30 flex items-center justify-center text-indigo-400">
+                <Sparkles className="w-4 h-4" />
               </div>
               <div>
-                <h3 className="text-lg font-bold text-white">AI Document Summary</h3>
+                <h3 className="text-sm font-bold text-white">
+                  Saved AI Summaries ({savedSummaries.length})
+                </h3>
                 <p className="text-xs text-slate-400">
-                  Automated executive summary, key takeaways, and core concept keywords
+                  Persisted summaries for this chapter — reopen anytime across sessions
                 </p>
               </div>
             </div>
+          </div>
 
-            {/* Loading State */}
-            {summarizing && (
-              <div className="py-16 text-center space-y-4">
-                <Loader2 className="w-10 h-10 animate-spin text-indigo-400 mx-auto" />
-                <div className="space-y-1">
-                  <h4 className="text-sm font-semibold text-white">Synthesizing Course Material...</h4>
-                  <p className="text-xs text-slate-400">
-                    Processing text through the local AI intelligence engine...
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {savedSummaries.map((item) => (
+              <div
+                key={item.id}
+                className="p-4 rounded-xl bg-slate-950/60 border border-slate-800 hover:border-indigo-500/40 transition-all flex flex-col justify-between gap-3"
+              >
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-white truncate">{item.title}</span>
+                    <span className="inline-flex items-center gap-1 text-[11px] text-slate-500 shrink-0">
+                      <Clock className="w-3 h-3" />
+                      {new Date(item.createdAt).toLocaleString()}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-300 line-clamp-3 leading-relaxed">
+                    {item.summary.replace(/^#{1,4}\s+/gm, '').replace(/\*\*([^*]+)\*\*/g, '$1')}
                   </p>
                 </div>
-              </div>
-            )}
 
-            {/* Error State */}
-            {summaryError && !summarizing && (
-              <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-400 text-sm space-y-2">
-                <div className="flex items-center gap-2 font-semibold">
-                  <AlertCircle className="w-4 h-4 flex-shrink-0" />
-                  <span>Summarization Error</span>
-                </div>
-                <p className="text-xs text-rose-300">{summaryError}</p>
-              </div>
-            )}
-
-            {/* Summary Result Display */}
-            {summaryResult && !summarizing && (
-              <div className="space-y-5">
-                {/* Executive Summary */}
-                <div className="space-y-2">
-                  <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
-                    Executive Summary
+                <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-800/80">
+                  <span className="text-[11px] text-slate-400">
+                    {item.keyTakeaways?.length || 0} takeaways • {item.keywords?.length || 0} keywords
                   </span>
-                  <div className="p-4 rounded-xl bg-slate-950/70 border border-slate-800 text-slate-200 text-sm leading-relaxed whitespace-pre-wrap">
-                    {summaryResult.summary}
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSummaryError(null);
+                      setSummaryResult({
+                        summary: item.summary,
+                        keyTakeaways: item.keyTakeaways,
+                        keywords: item.keywords,
+                      });
+                      setSelectedSummaryTitle(item.title || 'AI Document Summary');
+                      setShowSummaryModal(true);
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-500/30 text-xs font-semibold transition-all"
+                  >
+                    Open Full Summary
+                  </button>
                 </div>
-
-                {/* Key Takeaways */}
-                {summaryResult.keyTakeaways && summaryResult.keyTakeaways.length > 0 && (
-                  <div className="space-y-2">
-                    <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
-                      Key Takeaways ({summaryResult.keyTakeaways.length})
-                    </span>
-                    <ul className="space-y-2">
-                      {summaryResult.keyTakeaways.map((item, idx) => (
-                        <li
-                          key={idx}
-                          className="p-3 rounded-xl bg-slate-950/50 border border-slate-800/80 text-xs text-slate-300 flex items-start gap-2.5"
-                        >
-                          <CheckCircle2 className="w-4 h-4 text-emerald-400 flex-shrink-0 mt-0.5" />
-                          <span>{item}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-
-                {/* Concept Keywords */}
-                {summaryResult.keywords && summaryResult.keywords.length > 0 && (
-                  <div className="space-y-2">
-                    <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
-                      Core Concept Keywords
-                    </span>
-                    <div className="flex flex-wrap gap-2">
-                      {summaryResult.keywords.map((kw, idx) => (
-                        <span
-                          key={idx}
-                          className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-indigo-500/15 border border-indigo-500/30 text-indigo-300 text-xs font-medium"
-                        >
-                          <Tag className="w-3 h-3 text-indigo-400" />
-                          <span>{kw}</span>
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                )}
               </div>
-            )}
-
-            {/* Footer */}
-            <div className="flex justify-end pt-3 border-t border-slate-800">
-              <button
-                type="button"
-                onClick={() => setShowSummaryModal(false)}
-                className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-700 transition-colors"
-              >
-                Close
-              </button>
-            </div>
+            ))}
           </div>
         </div>
       )}
+
+      {/* AI DOCUMENT SUMMARIZATION MODAL */}
+      <SummaryReaderModal
+        isOpen={showSummaryModal}
+        title={selectedSummaryTitle}
+        loading={summarizing}
+        error={summaryError}
+        summary={summaryResult}
+        onClose={handleCloseSummaryModal}
+      />
     </div>
   );
 };

@@ -26,7 +26,7 @@ public class DocumentRetrievalService {
     public DocumentRetrievalService(
             VectorStore vectorStore,
             @Value("${rag.top-k:4}") int defaultTopK,
-            @Value("${rag.similarity-threshold:0.5}") double defaultSimilarityThreshold) {
+            @Value("${rag.similarity-threshold:0.45}") double defaultSimilarityThreshold) {
         this.vectorStore = vectorStore;
         this.defaultTopK = defaultTopK;
         this.defaultSimilarityThreshold = defaultSimilarityThreshold;

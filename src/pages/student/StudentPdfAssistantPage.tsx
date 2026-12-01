@@ -1,7 +1,8 @@
-import React, { useState, useEffect } from 'react';
-import { getStudentEnrolledSubjects, getChapters, getDocuments, askDocumentRag } from '../../api/lmsApi';
+import React, { useState, useEffect, useRef } from 'react';
+import { getStudentEnrolledSubjects, getChapters, getDocuments, askDocumentRag, getDocumentRagHistory } from '../../api/lmsApi';
 import { EnrolledSubjectDTO, ChapterDTO, DocumentDTO, RagSourceDTO } from '../../types/lms';
 import { PdfViewer } from '../../components/PdfViewer';
+import { useAiTask } from '../../context/AiTaskContext';
 import {
   FileText,
   Send,
@@ -35,6 +36,10 @@ export const StudentPdfAssistantPage: React.FC = () => {
   const [loadingAnswer, setLoadingAnswer] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [expandedSources, setExpandedSources] = useState<Record<string, boolean>>({});
+
+  const { startTask, getTask } = useAiTask();
+  const ragTask = getTask('RAG');
+  const lastSyncedTaskIdRef = useRef<string | null>(null);
 
   // Fetch enrolled subjects on mount
   useEffect(() => {
@@ -97,16 +102,76 @@ export const StudentPdfAssistantPage: React.FC = () => {
     fetchDocs();
   }, [selectedSubjectId, selectedChapterId]);
 
+  // Fetch persisted Q&A history when selected document changes
+  useEffect(() => {
+    if (!selectedDoc) {
+      setQnaHistory([]);
+      return;
+    }
+    const fetchDocHistory = async () => {
+      try {
+        const hist = await getDocumentRagHistory(selectedDoc.id);
+        setQnaHistory(
+          (hist || []).map((h) => ({
+            id: h.id,
+            question: h.userMessage,
+            answer: h.aiResponse,
+            sources: [],
+            timestamp: new Date(h.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          }))
+        );
+      } catch (err) {
+        console.warn('Failed to load persisted document Q&A history:', err);
+      }
+    };
+    fetchDocHistory();
+  }, [selectedDoc?.id]);
+
+  // Synchronize with background RAG task across route navigation
+  useEffect(() => {
+    if (!ragTask) return;
+    if (ragTask.status === 'running') {
+      setLoadingAnswer(true);
+    } else if (ragTask.status === 'completed') {
+      setLoadingAnswer(false);
+      if (ragTask.result && lastSyncedTaskIdRef.current !== ragTask.id) {
+        lastSyncedTaskIdRef.current = ragTask.id;
+        const resp = ragTask.result;
+        const newItem: QnAItem = {
+          id: 'qna_' + ragTask.id,
+          question: resp.question,
+          answer: resp.answer || 'No response returned from assistant.',
+          sources: resp.sources || [],
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        };
+        setQnaHistory((prev) => (prev.some((p) => p.question === newItem.question && p.answer === newItem.answer) ? prev : [newItem, ...prev]));
+      }
+    } else if (ragTask.status === 'failed') {
+      setLoadingAnswer(false);
+      if (ragTask.error && lastSyncedTaskIdRef.current !== ragTask.id) {
+        lastSyncedTaskIdRef.current = ragTask.id;
+        setError(ragTask.error);
+      }
+    }
+  }, [ragTask]);
+
   const handleAskQuestion = async () => {
     if (!selectedDoc || !question.trim() || loadingAnswer) return;
 
     const currentQ = question.trim();
+    const targetDoc = selectedDoc;
     setQuestion('');
     setError(null);
     setLoadingAnswer(true);
 
     try {
-      const response = await askDocumentRag(selectedDoc.id, currentQ);
+      const response = await startTask(
+        'RAG',
+        `PDF Q&A: ${targetDoc.originalFileName}`,
+        '/student/pdf-assistant',
+        () => askDocumentRag(targetDoc.id, currentQ),
+        currentQ
+      );
       const newItem: QnAItem = {
         id: 'qna_' + Date.now(),
         question: currentQ,
